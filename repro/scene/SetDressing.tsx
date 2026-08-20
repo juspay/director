@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import * as THREE from 'three';
-import { Slab } from './Slab';
+import { Slab, Frame } from './Slab';
 import {
   panelPlain,
   panelDots,
@@ -302,9 +302,21 @@ export const Well: React.FC<{
   const bezel = dark ? 0.14 : 0.155;
   return (
     <group position={position}>
-      <Slab
+      {/* THE BEZEL IS A FRAME, NOT A PLATE.
+          This was a solid slab spanning the whole footprint, so the well floor
+          0.14 below it was covered by the bezel's own body and never rendered
+          a single visible pixel. There was no recess — the hero plate simply
+          intersected the top face of a solid plate, which is exactly the
+          "keycap floating on a grey mat" read that survived every pass. The
+          opening was already sized for a visible gap on all sides (MACRO_WELL
+          is 1.06x/1.09x the plate it holds); it just had nothing to open into.
+          Cutting the hole makes the floor, the plate's contact shadow on it and
+          the bezel's inner wall all visible for the first time. */}
+      <Frame
         size={[w + bezel * 2, TILE_THICK, l + bezel * 2]}
+        inner={[w, l]}
         radius={Math.min(w, l) * 0.07}
+        innerRadius={Math.min(w, l) * 0.09}
         position={[0, WELL_TOP - TILE_THICK / 2, 0]}
         receiveShadow
         castShadow
@@ -346,11 +358,11 @@ export const Well: React.FC<{
           emissive="#ffd090"
           emissiveIntensity={whiten * 0.5}
         />
-      </Slab>
+      </Frame>
       {/* Well floor. Mid-grey — a charcoal recess reads as a hole punched
           through the set rather than a machined socket. */}
       <Slab
-        size={[w, TILE_THICK, l]}
+        size={[w * 1.04, TILE_THICK, l * 1.04]}
         radius={Math.min(w, l) * 0.09}
         position={[0, WELL_FLOOR - TILE_THICK / 2, 0]}
         receiveShadow
