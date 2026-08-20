@@ -134,8 +134,15 @@ const SHOTS: Shot[] = [
       { f: 243, pos: [-0.20, 14.26, 1.25], tgt: [0.0, 0.05, 0.10], roll: -0.10, fov: 24 },
       { f: 275, pos: [-0.09, 15.55, 1.10], tgt: [0.0, 0.02, 0.10], roll: -0.07, fov: 21 },
       { f: 300, pos: [-0.03, 16.44, 1.02], tgt: [0.0, 0.0, 0.10], roll: -0.05, fov: 20 },
-      { f: 360, pos: [0.15, 16.59, 1.05], tgt: [0.02, 0.0, 0.10], roll: -0.045, fov: 20 },
-      { f: 434, pos: [-0.18, 16.76, 1.08], tgt: [-0.02, 0.0, 0.10], roll: -0.038, fov: 20 },
+      // THE HOLD IS STATIC. The reference's final 5 seconds measure a median
+      // frame delta of 0.0021 — all of its residual movement is drifting light
+      // across the surface, not camera. These two keys used to keep dollying
+      // (y 16.44 -> 16.76) and swinging (x -0.03 -> 0.15 -> -0.18) right
+      // through the payoff, which measured 0.0053: the one shot in the film
+      // that moved too much. Damping the handheld float alone did not touch it
+      // because the drift was authored into the path.
+      { f: 360, pos: [0.00, 16.47, 1.02], tgt: [0.005, 0.0, 0.10], roll: -0.047, fov: 20 },
+      { f: 434, pos: [-0.03, 16.50, 1.03], tgt: [0.0, 0.0, 0.10], roll: -0.044, fov: 20 },
     ],
   },
 ];
@@ -239,7 +246,29 @@ const DOLLY = [1.25, 1.15, 1.12, 1.12, 1.01];
 // Shot 2 compressed to 0.45: even at elevation ~64deg its keyframe azimuths
 // spanned -31..+17deg and set the column labels running ~30deg off-horizontal
 // against the reference's ~10.
-const SWEEP = [1.35, 0.45, 1.3, 1.3, 1.0];
+const SWEEP = [0.95, 0.45, 1.3, 1.3, 1.0];
+
+/**
+ * Per-shot lateral TRUCK — the motion shot 2 could not get from azimuth.
+ *
+ * Measured per shot against the reference (median frame delta, 720x900):
+ * S1 0.0177/0.0151, S2 0.0034/0.0128, S3 0.0117/0.0163, S4 0.0194/0.0211,
+ * S5 0.0050/0.0021. The deficit is almost entirely shot 2 (-73%) — and SWEEP
+ * cannot fix it, because widening shot 2's azimuth is exactly what set its
+ * column labels running 30 degrees off-horizontal and forced the compression
+ * to 0.45 in the first place.
+ *
+ * A truck is the motion the reference actually uses there ("camera trucks
+ * right across the column"): translate the camera AND its look-at point
+ * together along the camera's right vector. Radius, elevation and orientation
+ * are all untouched, so subject size holds and type stays horizontal — only
+ * parallax moves. That makes it safe where scaling positional travel (which
+ * changes camera distance, ballooning subjects at the path extremes) was not.
+ *
+ * Units are world units of total travel across the shot, centred on the
+ * existing path so the mid-shot framing is unchanged.
+ */
+const TRUCK = [0.0, 1.20, 0.30, 0.30, 0.0];
 
 /** Widen a keyframe's bearing about the shot's mean, at constant radius. */
 function sweepPos(
@@ -290,8 +319,17 @@ export const CameraRig: React.FC = () => {
   const t = clamp01((frame - a.f) / (b.f - a.f));
   const cr = (k: 'pos' | 'tgt', n: number) => catmull(p0[k][n], a[k][n], b[k][n], p3[k][n], t);
   const lin = (k: 'roll' | 'fov') => a[k] + (b[k] - a[k]) * t;
-  const wob = Math.sin(frame / 23) * 0.055;
-  const bob = Math.cos(frame / 37) * 0.045;
+  /**
+   * Handheld float, damped to a third on the lockup.
+   *
+   * The reference's final hold is CAMERA STATIC — all of its residual movement
+   * is drifting light across the surface. Ours measured median frame delta
+   * 0.0050 there against the reference's 0.0021, the only shot where this
+   * scene moves too MUCH, and the float is what it was moving with.
+   */
+  const floatK = si === 4 ? 0.12 : 1;
+  const wob = Math.sin(frame / 23) * 0.055 * floatK;
+  const bob = Math.cos(frame / 37) * 0.045 * floatK;
   // Kinetic settle into each shot: the camera lands from a cut still carrying
   // momentum along its incoming path and springs to rest — energy at the cut
   // without any entrance staging.
@@ -302,12 +340,19 @@ export const CameraRig: React.FC = () => {
   const tx = cr('tgt', 0);
   const ty = cr('tgt', 1);
   const tz = cr('tgt', 2);
-  camera.position.set(
-    tx + (cr('pos', 0) - tx) * dolly + wob - (sdx / sdl) * 0.09 * settle,
-    ty + (cr('pos', 1) - ty) * dolly + bob,
-    tz + (cr('pos', 2) - tz) * dolly - (sdz / sdl) * 0.09 * settle,
-  );
-  camera.lookAt(new THREE.Vector3(tx, ty, tz));
+  const px = tx + (cr('pos', 0) - tx) * dolly + wob - (sdx / sdl) * 0.09 * settle;
+  const py = ty + (cr('pos', 1) - ty) * dolly + bob;
+  const pz = tz + (cr('pos', 2) - tz) * dolly - (sdz / sdl) * 0.09 * settle;
+  // Truck along the camera's right vector, applied to the eye and the look-at
+  // together so the move is pure translation — no orbit, no size change.
+  const prog = clamp01((frame - shot.start) / Math.max(1, shot.end - shot.start)) - 0.5;
+  const fx = tx - px;
+  const fz = tz - pz;
+  const fl = Math.hypot(fx, fz) || 1;
+  const rx = (fz / fl) * TRUCK[si] * prog;
+  const rz = (-fx / fl) * TRUCK[si] * prog;
+  camera.position.set(px + rx, py, pz + rz);
+  camera.lookAt(new THREE.Vector3(tx + rx, ty, tz + rz));
   camera.rotateZ(lin('roll'));
   (camera as THREE.PerspectiveCamera).fov = lin('fov');
   camera.updateProjectionMatrix();

@@ -135,7 +135,7 @@ const Lights: React.FC = () => (
 // exposure — brightness would move the median that already matches.
 const SAT_MACRO = 0.24;
 const CONTRAST_MACRO = 0.24;
-const BRIGHT_MACRO = -0.08;
+const BRIGHT_MACRO = -0.10;
 // The lockup grade was tuned when this shot was blowing out, and it has been
 // suppressing colour ever since: at saturation 0.16 the rendered gold came back
 // (207,194,117) against the target's (217,195,72) and the blue (96,112,197)
@@ -152,7 +152,7 @@ const BRIGHT_MACRO = -0.08;
 // washed toward grey, exactly what this constant controls.
 const SAT_LOCKUP = 0.30;
 const CONTRAST_LOCKUP = 0.0;
-const BRIGHT_LOCKUP = 0.06;
+const BRIGHT_LOCKUP = 0.09;
 
 /**
  * Per-shot focus target. Locking focus to a fixed world point meant the plane
@@ -297,11 +297,28 @@ const Effects: React.FC = () => {
    * The lockup needs a deep range too: at 16 units out the reference's tile
    * wall is crisp corner to corner apart from a slight edge falloff.
    */
-  const FOCAL = [0.13, 0.30, 0.13, 0.13, 0.45];
+  /**
+   * Widened across every macro shot. Measured Laplacian energy per shot,
+   * ours vs the reference (720x900, x1e-4): S1 28.7/67.3, S2 14.0/71.4,
+   * S3 15.8/50.2, S4 21.2/79.5, S5 57.6/58.7. The lockup — the one shot with
+   * a deep range — is the only one that matches; every shot running a narrow
+   * range is 2.3x to 5.1x softer than the reference.
+   *
+   * This is NOT the pass-13 mistake repeating. That pass widened the range to
+   * chase edge detail while the focus PLANE was still parked on the tile
+   * surface, so the win came from accidentally catching the subject. The plane
+   * now tracks the subject per shot (FOCUS above), so widening keeps the hero
+   * sharp and hands the surrounding set back its detail, which is what the
+   * reference has: shallow, but shallow around a sharp subject.
+   */
+  const FOCAL = [0.38, 2.20, 0.75, 0.90, 0.45];
   const focalLength = frame < 255
     ? FOCAL[shotIndex(frame)]
     : interpolate(frame, [255, 300], [FOCAL[3], FOCAL[4]], ease);
-  const bokehScale = interpolate(frame, [255, 300], [2.8, 3.0], ease) * RES;
+  // Blur circle tightened with the range: at 2.8 the out-of-focus set was a
+  // wash rather than a soft background, which is the other half of the
+  // sharpness deficit above.
+  const bokehScale = interpolate(frame, [255, 300], [2.2, 2.6], ease) * RES;
   const focus = FOCUS[shotIndex(frame)];
   // Grade stage. NOTE: `gl.toneMappingExposure` on <ThreeCanvas> is a NO-OP once
   // EffectComposer owns the render — 0.92, 0.72 and 0.30 all produced
@@ -327,7 +344,25 @@ const Effects: React.FC = () => {
    */
   const brightness =
     interpolate(frame, [250, 300], [BRIGHT_MACRO, BRIGHT_LOCKUP], ease) +
-    (shotIndex(frame) === 3 ? 0.07 : 0);
+    // Per-shot exposure trims, each measured as mean frame luma against the
+    // reference over that shot's frames: S3 ran 0.741 against 0.775 once the
+    // macro brightness came down for S1/S2, so it takes the lift back locally
+    // rather than dragging the shots that now match.
+    (shotIndex(frame) === 3 ? 0.15 : 0) +
+    (shotIndex(frame) === 2 ? 0.035 : 0);
+  /**
+   * Shot 4 blows its highlights and the exposure lift is what does it.
+   *
+   * Measured over the shot: 4.164% of pixels above luma 0.99 against the
+   * reference's 0.026% — 160x — while its MEAN luma is simultaneously LOW
+   * (0.708 vs 0.728). A frame that is dark on average and railed at the top is
+   * over-contrasted, not over-exposed: the pass-14 lift raised a genuinely
+   * dark frame by pushing brightness through a contrast of 0.24, which railed
+   * the keycap speculars before it moved the midtones. Cutting contrast on
+   * this shot alone pulls the highlights off the rail; the brightness above
+   * carries the lift the shot actually needed.
+   */
+  const contrastShot = contrast - (shotIndex(frame) === 3 ? 0.26 : 0);
   return (
     <EffectComposer enableNormalPass={false} multisampling={8}>
       {/* N8AO REMOVED — it was inert, and this chain can only carry ONE
@@ -369,7 +404,7 @@ const Effects: React.FC = () => {
           without touching the macro. */}
       <Vignette eskil={false} offset={0.28} darkness={interpolate(frame, [255, 300], [0.05, 0.34], ease)} />
       <HueSaturation saturation={satBoost} />
-      <BrightnessContrast brightness={brightness} contrast={contrast} />
+      <BrightnessContrast brightness={brightness} contrast={contrastShot} />
     </EffectComposer>
   );
 };
