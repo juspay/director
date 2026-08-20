@@ -631,6 +631,15 @@ export const Timeline: React.FC = () => {
             faceSize={F_HYPER}
             domeStrength={2}
           />
+          {/* Shot 4 was the only macro beat placing NO accents — four objects
+              over a field of empty tile, where the reference carries gold
+              plates at frame-left and a blue panel below them. Its focus
+              energy measured 57.5 against the reference's 79.5, the widest gap
+              in the film, and most of that is surface that simply is not
+              there. Placed where the reference has them, at the same anatomy
+              as every other accent (plate standing proud in a pale frame) —
+              not scattered to raise the metric. */}
+          <Accent position={[-1.52, -0.62]} color="#f2ce43" size={[1.3, 0.95]} />
           <Keycap position={[1.48, FLOAT_Y, -1.40]} size={CAP} color={C.card} face={f.revenue} faceSize={F_REVENUE} />
           {/* PSP per the verified staging finding: a WHITE keycap carrying a
               small recessed indigo square, not a solid blue mini-cap. */}

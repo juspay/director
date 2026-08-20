@@ -311,7 +311,16 @@ const Effects: React.FC = () => {
    * sharp and hands the surrounding set back its detail, which is what the
    * reference has: shallow, but shallow around a sharp subject.
    */
-  const FOCAL = [0.38, 2.20, 0.75, 0.90, 0.45];
+  /**
+   * Shot 4's range went 0.90 -> 3.20 on measurement, not taste. It was the
+   * softest shot in the film against the sharpest shot in the reference
+   * (51.9 against 79.5) — and the reference's shot 4 is its most detailed
+   * frame, so a deeper range there is what the target actually has. Stepped
+   * and re-measured: 0.90 -> 51.9, 1.90 -> 61.1, 3.20 -> 64.8, with the
+   * background cards and the foreground PSP chip still visibly out of focus
+   * at 3.20. The remaining gap to 79.5 is set content, not blur.
+   */
+  const FOCAL = [0.38, 2.20, 0.75, 3.20, 0.45];
   const focalLength = frame < 255
     ? FOCAL[shotIndex(frame)]
     : interpolate(frame, [255, 300], [FOCAL[3], FOCAL[4]], ease);
@@ -348,7 +357,7 @@ const Effects: React.FC = () => {
     // reference over that shot's frames: S3 ran 0.741 against 0.775 once the
     // macro brightness came down for S1/S2, so it takes the lift back locally
     // rather than dragging the shots that now match.
-    (shotIndex(frame) === 3 ? 0.15 : 0) +
+    (shotIndex(frame) === 3 ? 0.19 : 0) +
     (shotIndex(frame) === 2 ? 0.035 : 0);
   /**
    * Shot 4 blows its highlights and the exposure lift is what does it.

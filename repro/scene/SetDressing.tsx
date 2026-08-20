@@ -350,7 +350,7 @@ export const Well: React.FC<{
             punched in the set. */}
         <meshPhysicalMaterial
           map={metalMap ?? undefined}
-          color={dark ? '#c9bda4' : '#d6dbe4'}
+          color={dark ? '#9d9483' : '#d6dbe4'}
           roughness={dark ? 0.46 : 0.66}
           metalness={dark ? 0.16 : 0.18}
           clearcoat={0}
@@ -361,13 +361,29 @@ export const Well: React.FC<{
       </Frame>
       {/* Well floor. Mid-grey — a charcoal recess reads as a hole punched
           through the set rather than a machined socket. */}
+      {/* The floor has to sit ABOVE the tile plane, not at WELL_FLOOR.
+          WELL_FLOOR is 0.075 BELOW TILE_TOP, and the tile lattice runs
+          unbroken underneath the wells — so once the bezel gained its opening,
+          what showed through it was a white tile, not this floor. That is the
+          bright plate that appeared around the hero. WELL_FLOOR stays exactly
+          where it is (hero seat heights are derived from it); only the visible
+          surface moves up to clear the tiles, which leaves a 0.061 recess under
+          the bezel lip and a 0.021 shadow gap under the plate.
+          The lockup keeps the old placement: its plates sit flush and cover
+          their openings, so nothing shows through. */}
       <Slab
         size={[w * 1.04, TILE_THICK, l * 1.04]}
         radius={Math.min(w, l) * 0.09}
-        position={[0, WELL_FLOOR - TILE_THICK / 2, 0]}
+        position={[0, (dark ? TILE_TOP + 0.004 : WELL_FLOOR) - TILE_THICK / 2, 0]}
         receiveShadow
       >
-        <meshStandardMaterial color={dark ? '#6f6a60' : '#8f96a3'} roughness={0.88} metalness={0.15} />
+        {/* The floor only became VISIBLE when the bezel gained its opening, and
+            at the old albedo it rendered as a bright white plate ringing the
+            hero — the reference has dark graphite and a shadow gap there. The
+            macro value is now set for what the recess reads as, not for what a
+            covered surface measured at. The lockup tone is unchanged: its
+            plates sit flush, so almost none of its floor is exposed. */}
+        <meshStandardMaterial color={dark ? '#413d37' : '#8f96a3'} roughness={0.9} metalness={0.12} />
       </Slab>
     </group>
   );
