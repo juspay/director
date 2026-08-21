@@ -268,12 +268,30 @@ export const DapplePlane: React.FC = () => {
      The result was 17.9% of the lockup's pixels blown against the reference's
      0.04%, with every macro shot drifting bright alongside. The drift rate is
      part of the grade, not just a motion parameter. */
-  const rate = interpolate(frame, [280, 330], [0.0017, 0.00045], {
+  const rate = interpolate(frame, [280, 330], [0.00034, 0.00009], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const drift = frame <= 280 ? frame * 0.0017 : 280 * 0.0017 + (frame - 280) * rate;
-  map.offset.set(0.05 + drift, 0.08 + drift * 0.65);
+  const drift = frame <= 280 ? frame * 0.00034 : 280 * 0.00034 + (frame - 280) * rate;
+  /**
+   * PER-SHOT BASE OFFSET.
+   *
+   * The drift rate is not a free motion knob. This is a MULTIPLY plane, so
+   * which pools sit over the composition at a given frame IS the grade — every
+   * shot's exposure was solved against whatever the old rate happened to put
+   * there. Slowing the drift to stop the swimming moved all five shots onto
+   * different pools: first the lockup blew out at 32%, then correcting for the
+   * lockup alone dragged the macro shots down to luma 0.65 against 0.78.
+   *
+   * A single base cannot satisfy five shots at once. Each shot gets the offset
+   * that lands it on the pools it was tuned against at its own midpoint —
+   * old_drift(mid) - new_drift(mid) — so within a shot the pattern drifts five
+   * times slower, and the repositioning between shots happens on a hard cut
+   * where nothing can see it.
+   */
+  const DAPPLE_BASE = [0.0435, 0.1442, 0.2353, 0.3006, 0.4024];
+  const base = DAPPLE_BASE[shotIndex(frame)];
+  map.offset.set(0.05 + base + drift, 0.08 + (base + drift) * 0.65);
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 1.6, 0]} renderOrder={5}>
       <planeGeometry args={[44, 44]} />
