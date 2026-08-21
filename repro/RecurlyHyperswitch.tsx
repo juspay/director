@@ -382,7 +382,19 @@ const Effects: React.FC = () => {
     // macro brightness came down for S1/S2, so it takes the lift back locally
     // rather than dragging the shots that now match.
     (shotIndex(frame) === 3 ? 0.19 : 0) +
-    (shotIndex(frame) === 2 ? 0.035 : 0);
+    (shotIndex(frame) === 2 ? 0.035 : 0) +
+    /**
+     * Assemble lift. The lockup's dapple base is solved for where the camera
+     * sits at f300; during the assemble it sits somewhere else entirely, under
+     * different pools, and the beat measured 0.083 luma dark against the
+     * reference (0.609 against 0.692) while the hold that follows matched to
+     * within 0.008. The reference's reveal is bright high-key throughout —
+     * ours arrived as dark slate. Decays to nothing by the time the hold's own
+     * grade has taken over.
+     */
+    (shotIndex(frame) === 4
+      ? interpolate(frame, [243, 297], [0.085, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+      : 0);
   /**
    * Shot 4 blows its highlights and the exposure lift is what does it.
    *

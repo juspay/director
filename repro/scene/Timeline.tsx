@@ -135,8 +135,27 @@ const SHOTS: Shot[] = [
       // These keys sat ~12 degrees off the wall normal, which raked the tiles
       // into a receding floor and skewed both cards. Elevation and dolly are
       // unchanged; only the standoff along z comes in.
-      { f: 243, pos: [-0.20, 14.26, 1.25], tgt: [0.0, 0.05, 0.10], roll: -0.10, fov: 24 },
-      { f: 275, pos: [-0.09, 15.55, 1.10], tgt: [0.0, 0.02, 0.10], roll: -0.07, fov: 21 },
+      /**
+       * THE REVEAL IS A ROLL AND A DOLLY-OUT.
+       *
+       * Spec §3 for this beat: "Camera dolly-out + ~10-15 degrees
+       * counter-clockwise roll to reveal the layout". Decomposing the
+       * reference's transform agrees and puts numbers on it — cumulative zoom
+       * -25.5% (pulling out) and roll -19.1 degrees across the shot, with a net
+       * translation of half a pixel.
+       *
+       * This scene did the opposite on both axes: +15.7% zoom (pushing in,
+       * because the lens narrowed 24->20 faster than the camera pulled back)
+       * and 3.0 degrees of roll, substituting 37px of pan and 41px of tilt for
+       * the rotation. The single most important move in the film, inverted.
+       *
+       * Now: starts tighter and lower with the lens already at its final
+       * length, so pulling back reads as a dolly-out rather than being
+       * cancelled by a zoom-in; and starts rolled ~13 degrees off level,
+       * turning counter-clockwise to settle upright.
+       */
+      { f: 243, pos: [-0.20, 12.95, 1.25], tgt: [0.0, 0.05, 0.10], roll: -0.278, fov: 21 },
+      { f: 275, pos: [-0.09, 15.10, 1.10], tgt: [0.0, 0.02, 0.10], roll: -0.108, fov: 20.5 },
       { f: 300, pos: [-0.03, 16.44, 1.02], tgt: [0.0, 0.0, 0.10], roll: -0.05, fov: 20 },
       // THE HOLD IS STATIC. The reference's final 5 seconds measure a median
       // frame delta of 0.0021 — all of its residual movement is drifting light
@@ -145,8 +164,13 @@ const SHOTS: Shot[] = [
       // through the payoff, which measured 0.0053: the one shot in the film
       // that moved too much. Damping the handheld float alone did not touch it
       // because the drift was authored into the path.
-      { f: 360, pos: [0.00, 16.47, 1.02], tgt: [0.005, 0.0, 0.10], roll: -0.047, fov: 20 },
-      { f: 434, pos: [-0.03, 16.50, 1.03], tgt: [0.0, 0.0, 0.10], roll: -0.044, fov: 20 },
+      // LOCKED. Decomposing the reference's hold gives 0.5px of integrated pan
+      // across 190 frames — it does not translate at all, and what looks like
+      // motion there is its light drifting. Ours integrated 51.5px of pan and
+      // 33.9px of tilt. x and z are now identical to the f300 key and only a
+      // hair of boom remains.
+      { f: 360, pos: [-0.03, 16.46, 1.02], tgt: [0.0, 0.0, 0.10], roll: -0.049, fov: 20 },
+      { f: 434, pos: [-0.03, 16.48, 1.02], tgt: [0.0, 0.0, 0.10], roll: -0.048, fov: 20 },
     ],
   },
 ];
@@ -304,7 +328,30 @@ const TRUCK = [0.0, 1.20, 0.30, 0.30, 0.0];
  * PER unit travel gets worse (S1 0.62 -> 0.86 against the reference's 0.50).
  * The residual is render-level, not path-level.
  */
-const TRAVEL = [0.30, 0.28, 0.26, 0.30, 0.42];
+const TRAVEL = [0.42, 0.30, 0.68, 0.32, 0.06];
+
+/**
+ * RADIAL — how much of each shot's dolly survives.
+ *
+ * Decomposing the per-frame transform into pan/tilt/roll/zoom (rather than
+ * summarising it as a speed) shows this scene making the wrong KIND of move.
+ * Mean translation px/frame and cumulative zoom, ours against the reference:
+ *
+ *   S1  0.27 / 0.38    zoom 8.4% / 1.2%
+ *   S3  0.32 / 0.83    zoom 6.2% / 2.7%
+ *   S4  0.48 / 0.35    zoom 7.3% / 2.1%
+ *
+ * Every shot carries two to four times the reference's zoom and less of its
+ * lateral travel: this camera PUSHES IN where the reference GLIDES ACROSS. The
+ * spec says as much for shot 3 — "slow arc: truck-left + boom-up, faint
+ * dolly-in" — and the arc is the part that was missing.
+ *
+ * TRAVEL compressing bearing while preserving radius made it worse: it removed
+ * the orbit and kept the dolly, which is exactly backwards. Radius variation
+ * about the shot's middle key now compresses separately, so a shot can arc
+ * without pushing in.
+ */
+const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
 
 /** Widen a keyframe's bearing about the shot's mean, at constant radius. */
 function sweepPos(
@@ -373,9 +420,11 @@ export const CameraRig: React.FC = () => {
       const by = mv[1] / ml + (v[1] / r - mv[1] / ml) * tv;
       const bz = mv[2] / ml + (v[2] / r - mv[2] / ml) * tv;
       const bl = Math.hypot(bx, by, bz) || 1;
+      // Dolly compresses about the middle key's radius, independently of the arc.
+      const rr = ml + (r - ml) * RADIAL[si];
       return {
         ...k,
-        pos: [k.tgt[0] + (bx / bl) * r, k.tgt[1] + (by / bl) * r, k.tgt[2] + (bz / bl) * r] as [number, number, number],
+        pos: [k.tgt[0] + (bx / bl) * rr, k.tgt[1] + (by / bl) * rr, k.tgt[2] + (bz / bl) * rr] as [number, number, number],
         roll: mid.roll + (k.roll - mid.roll) * tv,
         fov: k.fov,
       };
