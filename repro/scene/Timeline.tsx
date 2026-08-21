@@ -393,7 +393,7 @@ const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
  * as a lurch, and the metric is not worth that trade. Shot 2 and the lockup already measured on profile
  * (in 2.54 and 5.07 against 2.49 and 4.38) and take no kick.
  */
-const EASE = [0.24, 0, 0.22, 0.22, 0];
+const EASE = [0.42, 0.40, 0.54, 0.52, 0];
 /** Decay of the entry kick, as a fraction of the shot. */
 const KICK_TAU = 0.06;
 
@@ -524,7 +524,7 @@ export const CameraRig: React.FC = () => {
   const pz = tz + (cr('pos', 2) - tz) * dolly - (sdz / sdl) * 0.09 * settle;
   // Truck along the camera's right vector, applied to the eye and the look-at
   // together so the move is pure translation — no orbit, no size change.
-  const prog = clamp01((frame - shot.start) / Math.max(1, shot.end - shot.start)) - 0.5;
+  const prog = kickProg - 0.5;   // eased, like the rest of the move
   const fx = tx - px;
   const fz = tz - pz;
   const fl = Math.hypot(fx, fz) || 1;
