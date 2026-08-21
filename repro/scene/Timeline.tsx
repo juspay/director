@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { interpolate, spring, useCurrentFrame } from 'remotion';
+import { Easing, interpolate, spring, useCurrentFrame } from 'remotion';
 import * as THREE from 'three';
 import { Keycap } from './Keycap';
 import { Slab } from './Slab';
@@ -93,9 +93,13 @@ const SHOTS: Shot[] = [
   {
     start: 0, end: 65,
     keys: [
-      { f: 0, pos: [1.90, 3.42, 1.43], tgt: [0.00, 0.15, 0.15], roll: -0.25, fov: 38 },
-      { f: 32, pos: [0.16, 3.43, 2.44], tgt: [0.00, 0.15, 0.15], roll: -0.18, fov: 38 },
-      { f: 65, pos: [-1.81, 3.42, 1.56], tgt: [0.00, 0.15, 0.15], roll: -0.1, fov: 38 },
+      // Roll pulled toward level. The reference keeps shot 1 near-frontal and
+      // its card labels close to horizontal; at -0.25..-0.10 ours ran the type
+      // at a visibly steeper angle. TRAVEL only compresses the VARIATION about
+      // the middle key, so the tilt has to come out of the keys themselves.
+      { f: 0, pos: [1.90, 3.42, 1.43], tgt: [0.00, 0.15, 0.15], roll: -0.115, fov: 38 },
+      { f: 32, pos: [0.16, 3.43, 2.44], tgt: [0.00, 0.15, 0.15], roll: -0.082, fov: 38 },
+      { f: 65, pos: [-1.81, 3.42, 1.56], tgt: [0.00, 0.15, 0.15], roll: -0.046, fov: 38 },
     ],
   },
   {
@@ -270,6 +274,38 @@ const SWEEP = [0.95, 0.45, 1.3, 1.3, 1.0];
  */
 const TRUCK = [0.0, 1.20, 0.30, 0.30, 0.0];
 
+/**
+ * Per-shot TRAVEL scale — the camera was moving far too fast, and the metric
+ * that said otherwise was measuring the wrong thing.
+ *
+ * Median frame delta says this scene moved slightly LESS than the reference,
+ * and three passes were spent adding motion to close that gap. But frame delta
+ * is intensity change, which depends on how much CONTRAST the frame carries as
+ * much as on how far it moved — and these frames are softer and emptier than
+ * the reference's, so identical motion produces a smaller number. A contrast
+ * deficit was being paid off with camera speed.
+ *
+ * Optical flow measures the thing itself. Mean displacement magnitude per
+ * frame, ours against the reference, at 480x600:
+ *
+ *   S1 3.95 / 2.74    S2 3.14 / 1.79    S3 3.69 / 2.06    S4 4.09 / 2.54
+ *
+ * Between 1.44x and 1.79x too fast in every shot — and at 30fps with no motion
+ * blur (the inventory reports "none" in ten of twelve answers on the
+ * reference), speed is exactly what reads as judder. These scale each shot's
+ * keyframe path about its own midpoint, so framing at mid-shot is unchanged
+ * and only the distance travelled comes down.
+ *
+ * Response is sub-linear — roughly 2 px/frame of the measured flow comes from
+ * something other than the path, and scaling to 0.30 brought shot 1 onto the
+ * reference exactly (2.72 against 2.74) while the others land 20-32% high
+ * against that floor. Pushing past this point makes the film slower without
+ * making it smoother: field churn stays flat while travel falls, so the churn
+ * PER unit travel gets worse (S1 0.62 -> 0.86 against the reference's 0.50).
+ * The residual is render-level, not path-level.
+ */
+const TRAVEL = [0.30, 0.28, 0.26, 0.30, 0.42];
+
 /** Widen a keyframe's bearing about the shot's mean, at constant radius. */
 function sweepPos(
   pos: [number, number, number],
@@ -306,10 +342,22 @@ export const CameraRig: React.FC = () => {
   const shot = SHOTS[si];
   const dolly = DOLLY[si];
   const az = useMemo(() => meanAzimuth(shot), [shot]);
-  const ks = useMemo(
-    () => shot.keys.map((k) => ({ ...k, pos: sweepPos(k.pos, k.tgt, az, SWEEP[si]) })),
-    [shot, az, si],
-  );
+  const ks = useMemo(() => {
+    const swept = shot.keys.map((k) => ({ ...k, pos: sweepPos(k.pos, k.tgt, az, SWEEP[si]) }));
+    // Shrink the path about its own midpoint: mid-shot framing holds, travel
+    // scales.
+    const tv = TRAVEL[si];
+    const mid = swept[Math.floor(swept.length / 2)];
+    const lerp3 = (a: [number, number, number], b: [number, number, number]): [number, number, number] =>
+      [b[0] + (a[0] - b[0]) * tv, b[1] + (a[1] - b[1]) * tv, b[2] + (a[2] - b[2]) * tv];
+    return swept.map((k) => ({
+      ...k,
+      pos: lerp3(k.pos, mid.pos),
+      tgt: lerp3(k.tgt, mid.tgt),
+      roll: mid.roll + (k.roll - mid.roll) * tv,
+      fov: mid.fov + (k.fov - mid.fov) * tv,
+    }));
+  }, [shot, az, si]);
   let i = 0;
   while (i < ks.length - 2 && frame >= ks[i + 1].f) i++;
   const a = ks[i];
@@ -327,9 +375,17 @@ export const CameraRig: React.FC = () => {
    * 0.0050 there against the reference's 0.0021, the only shot where this
    * scene moves too MUCH, and the float is what it was moving with.
    */
-  const floatK = si === 4 ? 0.12 : 1;
-  const wob = Math.sin(frame / 23) * 0.055 * floatK;
-  const bob = Math.cos(frame / 37) * 0.045 * floatK;
+  /* Cut hard. These sinusoids are handheld noise on a camera the reference
+     does not have — it is a deterministic 3D spline. They add field churn
+     without adding travel, which is the worst possible trade for smoothness:
+     our motion field changed 2.03 per frame against the reference's 0.99. */
+  /* Gone. At amplitude 0.055 on a 23-frame period these inject roughly
+     1.5 px/frame of pure oscillation — comparable to the entire camera move,
+     and all of it churn rather than travel, which is why scaling the keyframe
+     paths barely touched the measured speed. The reference is a deterministic
+     3D camera on a spline and has no handheld component at all. */
+  const wob = 0;
+  const bob = 0;
   // Kinetic settle into each shot: the camera lands from a cut still carrying
   // momentum along its incoming path and springs to rest — energy at the cut
   // without any entrance staging.
@@ -349,8 +405,8 @@ export const CameraRig: React.FC = () => {
   const fx = tx - px;
   const fz = tz - pz;
   const fl = Math.hypot(fx, fz) || 1;
-  const rx = (fz / fl) * TRUCK[si] * prog;
-  const rz = (-fx / fl) * TRUCK[si] * prog;
+  const rx = (fz / fl) * TRUCK[si] * TRAVEL[si] * prog;
+  const rz = (-fx / fl) * TRUCK[si] * TRAVEL[si] * prog;
   camera.position.set(px + rx, py, pz + rz);
   camera.lookAt(new THREE.Vector3(tx + rx, ty, tz + rz));
   camera.rotateZ(lin('roll'));
@@ -508,6 +564,28 @@ export const Timeline: React.FC = () => {
     [frame],
   );
   const retries = useMemo(() => capabilityFaceV('Retries', 'refresh', false, frame * 0.05), [frame]);
+  /**
+   * Subscriptions two-face flip (spec §3: card+refresh <-> card+plus at
+   * t≈2.53-2.73, and §12: it is a 3D two-face flip, not a texture swap). Two
+   * runs of the animation inventory independently reported this icon moving
+   * throughout shot 2 while ours held a single static texture.
+   */
+  const subsFace = useMemo(() => {
+    const t = (frame - 76) / 18;                       // ~t2.53 onward
+    const k = t < 0 || t > 2 ? 1 : Math.cos(t * Math.PI);
+    return capabilityFaceV('Subscriptions', k >= 0 ? 'card' : 'cardPlus', false, 0, k);
+  }, [frame]);
+  /**
+   * Live Now outline shimmer. Runs only from the pill's arrival, so the rise
+   * itself is clean, and then continuously — the reference's shimmer is still
+   * going at frame 380, the last window measured.
+   */
+  const liveFace = useMemo(
+    () => liveNowFace(frame < T.liveRiseEnd ? -1 : ((frame - T.liveRiseEnd) * 0.0075) % 1),
+    [frame],
+  );
+  React.useEffect(() => () => { subsFace.dispose(); }, [subsFace]);
+  React.useEffect(() => () => { liveFace.dispose(); }, [liveFace]);
   React.useEffect(() => () => { renewal.dispose(); }, [renewal]);
   React.useEffect(() => () => { retries.dispose(); }, [retries]);
   const gridAssemble = shot === 4
@@ -516,11 +594,9 @@ export const Timeline: React.FC = () => {
   const f = useMemo(
     () => ({
       secure: pillFaceH('Secure', 'Payments', 'shield'),
-      subs: capabilityFaceV('Subscriptions', 'card'),
       apms: capabilityFaceV('APMs', 'globe', true),
       recurly: recurlyFace(),
       hyper: hyperswitchFace(),
-      live: liveNowFace(),
       revenue: revenueFace(),
       success: successRateFace(),
       psp: pspFace(),
@@ -592,7 +668,7 @@ export const Timeline: React.FC = () => {
           three were ever visible. */}
       {shot === 1 && (
         <>
-          <Keycap position={[-0.05, FLOAT_Y, -0.94]} size={CAP} color={C.card} face={f.subs} faceSize={F_COL} />
+          <Keycap position={[-0.05, FLOAT_Y, -0.94]} size={CAP} color={C.card} face={subsFace} faceSize={F_COL} />
           <Keycap position={[-0.05, FLOAT_Y, 0.00]} size={CAP} color={C.card} face={retries} faceSize={F_COL} />
           <Keycap position={[-0.05, FLOAT_Y, 0.94]} size={CAP} color={C.card} face={f.apms} faceSize={F_COL} />
         </>
@@ -603,7 +679,13 @@ export const Timeline: React.FC = () => {
         <>
           <Well position={HERO_WELL} size={MACRO_WELL} metalMap={f.metal} whiten={whiten} tone="dark" />
           <Keycap
-            position={[HERO[0], Math.max(HERO[1] + 0.003, HERO[1] + 0.004 + 0.045 * (1 - spring({ frame: frame - 149, fps: FPS, config: { damping: 12, stiffness: 160, mass: 0.85 } }))), HERO[2]]}
+            /* The swap is TWO moves, not one. The animation inventory put
+               the Recurly plate sinking into its socket over f195-200, before
+               the cut, and the Hyperswitch plate rising after it — this scene
+               did neither, which is why its swap measured 2 frames of local
+               motion against the reference's 13. */
+            position={[HERO[0], Math.max(HERO[1] - 0.055, HERO[1] + 0.004 + 0.045 * (1 - spring({ frame: frame - 149, fps: FPS, config: { damping: 12, stiffness: 160, mass: 0.85 } }))
+              - interpolate(frame, [194, 199], [0, 0.14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.in(Easing.quad) })), HERO[2]]}
             size={MACRO_BRAND}
             color={C.gold}
             face={f.recurly}
@@ -624,7 +706,12 @@ export const Timeline: React.FC = () => {
         <>
           <Well position={HERO_WELL} size={MACRO_WELL} metalMap={f.metal} whiten={whiten} tone="dark" />
           <Keycap
-            position={[HERO[0], Math.max(HERO[1] + 0.005, HERO[1] + 0.035 + 0.125 * (1 - spring({ frame: frame - T.hyPressStart, fps: FPS, config: { damping: 11, stiffness: 170, mass: 0.8 } }))), HERO[2]]}
+            /* Rises out of the socket over f200-205 (ease-out, from the
+               inventory), holds, then presses back down at T.hyPressStart.
+               It used to simply exist at its raised height from the cut. */
+            position={[HERO[0], Math.max(HERO[1] + 0.005, HERO[1]
+              + interpolate(frame, [200, 205], [-0.075, 0.035], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
+              + 0.125 * (1 - spring({ frame: frame - T.hyPressStart, fps: FPS, config: { damping: 11, stiffness: 170, mass: 0.8 } }))), HERO[2]]}
             size={MACRO_BRAND}
             color={C.blue}
             face={f.hyper}
@@ -676,7 +763,7 @@ export const Timeline: React.FC = () => {
         <>
           {carry > 0.002 && (
             <>
-              <Keycap position={[-2.05, FLOAT_Y, 1.75]} size={CAP} color={C.card} face={f.subs} faceSize={F_COL} opacity={carry} />
+              <Keycap position={[-2.05, FLOAT_Y, 1.75]} size={CAP} color={C.card} face={subsFace} faceSize={F_COL} opacity={carry} />
               <Keycap position={[-2.15, FLOAT_Y, 2.86]} size={CAP} color={C.card} face={retries} faceSize={F_COL} opacity={carry} />
               <Keycap position={[2.34, FLOAT_Y, 0.35]} size={CAP} color={C.card} face={f.revenue} faceSize={F_REVENUE} opacity={carry} />
             </>
@@ -694,7 +781,7 @@ export const Timeline: React.FC = () => {
               size={[1.52, 0.12, 0.62]}
               radius={0.29}
               color={C.white}
-              face={f.live}
+              face={liveFace}
               faceSize={F_LIVE}
             />
           )}

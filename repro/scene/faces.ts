@@ -115,6 +115,21 @@ const icons: Record<string, IconFn> = {
     ctx.arc(s * 0.5, s * 0.55, s * 0.13, -Math.PI * 0.85, Math.PI * 0.5);
     ctx.stroke();
   },
+  cardPlus: (ctx, s) => {
+    strokeGlyph(ctx, s * 0.075);
+    roundRect(ctx, s * 0.14, s * 0.28, s * 0.72, s * 0.44, s * 0.08);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(s * 0.14, s * 0.42);
+    ctx.lineTo(s * 0.86, s * 0.42);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(s * 0.5, s * 0.45);
+    ctx.lineTo(s * 0.5, s * 0.68);
+    ctx.moveTo(s * 0.385, s * 0.565);
+    ctx.lineTo(s * 0.615, s * 0.565);
+    ctx.stroke();
+  },
   refresh: (ctx, s) => {
     strokeGlyph(ctx, s * 0.095);
     ctx.beginPath();
@@ -249,6 +264,13 @@ export function capabilityFaceV(
   gradient = false,
   /** Icon rotation in radians — the reference's Retries spinner turns. */
   spin = 0,
+  /**
+   * Horizontal scale of the icon, 1 to -1, for the Subscriptions two-face
+   * flip. Squashing the glyph toward a vertical line and swapping artwork as
+   * it passes through zero is what reads as a card turning over; swapping the
+   * texture outright reads as a cut, which is what this was doing.
+   */
+  flip = 1,
 ): THREE.CanvasTexture {
   return tex(1024, 660, (ctx) => {
     const badge = 330;
@@ -267,6 +289,7 @@ export function capabilityFaceV(
     ctx.save();
     ctx.translate(bx + badge / 2, by + badge / 2);
     ctx.rotate(spin);
+    if (flip !== 1) ctx.scale(Math.max(0.02, Math.abs(flip)), 1);
     ctx.translate(-badge * 0.34, -badge * 0.34);
     icons[icon](ctx, badge * 0.68);
     ctx.restore();
@@ -389,8 +412,21 @@ export function hyperswitchFace(): THREE.CanvasTexture {
   });
 }
 
-// Live Now: outlined pill, indigo gradient border + indigo text.
-export function liveNowFace(): THREE.CanvasTexture {
+/**
+ * Live Now: outlined pill, indigo gradient border + indigo text.
+ *
+ * `shimmer` is a 0..1 phase for a highlight travelling around the outline. The
+ * residual-motion map found 56 frames of local animation in the reference
+ * during what looks like a static hold, and three independent model runs on
+ * those frames all named the same thing: a highlight sweeping along this pill.
+ * The reconstruction spec's own verification notes say the same ("a faint
+ * shimmer on the Live-Now outline persists through the hold"). Without it the
+ * last 44% of this film has nothing moving in it at all.
+ *
+ * Drawn as a single long dash travelling around the same rounded rect as the
+ * border, so it rides the outline exactly rather than approximating it.
+ */
+export function liveNowFace(shimmer = -1): THREE.CanvasTexture {
   return tex(1024, 384, (ctx) => {
     // Border and ink both strengthened: at f300 the reference's pill carries a
     // vivid, even blue outline and bold blue type, while ours rendered as a
@@ -404,6 +440,21 @@ export function liveNowFace(): THREE.CanvasTexture {
     ctx.lineWidth = 19;
     roundRect(ctx, 60, 74, 904, 236, 118);
     ctx.stroke();
+    if (shimmer >= 0) {
+      const perim = 2 * (904 - 236) + 2 * (236 - 236) + 2 * Math.PI * 118;
+      ctx.save();
+      // ADDITIVE, not opaque. Painted as a solid pale stroke it replaced the
+      // border where it passed, so the highlight read as a gap travelling
+      // around the pill rather than a shine moving along it.
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(96,124,220,0.5)';
+      ctx.lineWidth = 19;
+      ctx.setLineDash([perim * 0.16, perim]);
+      ctx.lineDashOffset = -shimmer * perim;
+      roundRect(ctx, 60, 74, 904, 236, 118);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.fillStyle = '#2f56dd';
     ctx.font = `700 142px ${FONT}`;
     ctx.textAlign = 'center';
