@@ -320,15 +320,23 @@ const TRUCK = [0.0, 1.20, 0.30, 0.30, 0.0];
  * keyframe path about its own midpoint, so framing at mid-shot is unchanged
  * and only the distance travelled comes down.
  *
- * Response is sub-linear — roughly 2 px/frame of the measured flow comes from
- * something other than the path, and scaling to 0.30 brought shot 1 onto the
- * reference exactly (2.72 against 2.74) while the others land 20-32% high
- * against that floor. Pushing past this point makes the film slower without
+ * Set from ABSOLUTE post-cut motion, once easing had fixed the shape. The two
+ * knobs separate cleanly: easing distributes a shot's travel over time, TRAVEL
+ * sets how much there is. Mean frame delta over the six frames after each cut,
+ * ours against the reference, showed only shot 3 overshooting while every
+ * other shot ran short — and shot 3's relative profile already matched, so its
+ * excess was total travel rather than distribution:
+ *
+ *   S1 0.62x   S2 0.63x   S3 1.58x   S4 0.73x   S5 0.69x
+ *
+ * Normalised profiles alone cannot see this: they divide by each shot's own
+ * mean, so a shot that travels too little can match the reference's SHAPE
+ * perfectly while moving far less than it. Pushing past this point makes the film slower without
  * making it smoother: field churn stays flat while travel falls, so the churn
  * PER unit travel gets worse (S1 0.62 -> 0.86 against the reference's 0.50).
  * The residual is render-level, not path-level.
  */
-const TRAVEL = [0.42, 0.30, 0.68, 0.32, 0.06];
+const TRAVEL = [0.66, 0.47, 0.43, 0.44, 0.085];
 
 /**
  * RADIAL — how much of each shot's dolly survives.
@@ -393,7 +401,7 @@ const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
  * as a lurch, and the metric is not worth that trade. Shot 2 and the lockup already measured on profile
  * (in 2.54 and 5.07 against 2.49 and 4.38) and take no kick.
  */
-const EASE = [0.42, 0.40, 0.54, 0.52, 0];
+const EASE = [0.46, 0.40, 0.44, 0.56, 0];
 /** Decay of the entry kick, as a fraction of the shot. */
 const KICK_TAU = 0.06;
 
