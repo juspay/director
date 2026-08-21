@@ -353,6 +353,50 @@ const TRAVEL = [0.42, 0.30, 0.68, 0.32, 0.06];
  */
 const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
 
+/**
+ * EASE — the shape of each shot's velocity, which is what actually reads as
+ * smooth or mechanical.
+ *
+ * Comparing normalised velocity profiles needs no plane and no depth
+ * assumption, which is why it survives where the homography solve does not.
+ * Every reference shot cuts in with momentum and decelerates:
+ *
+ *   reference  S1 in 1.91 flatness 0.42   S3 in 1.84 flatness 0.35   S4 in 1.85 flatness 0.41
+ *   ours       S1 in 0.73 flatness 0.11   S3 in 0.99 flatness 0.07   S4 in 1.26 flatness 0.10
+ *
+ * Ours ran at essentially CONSTANT velocity. Catmull across evenly spaced keys
+ * with a linear parameter gives a move with no settle in it at all, and a
+ * linear camera move is exactly what reads as mechanical — no amount of
+ * speed tuning finds this, because the mean speed can be perfectly correct
+ * while the shape is wrong.
+ *
+ * The shape is NOT a power ease. A power curve decays continuously to a stop,
+ * and measured that way our shots ended at 0.10-0.44 of mean velocity against
+ * the reference's 0.90-1.06 — they parked, where the reference keeps drifting.
+ * Its profile is a sharp kick at the cut settling onto a STEADY drift
+ * (▆▆▄▃▃▂▂▃▃▃), so progress is a linear base plus a small exponentially
+ * decaying push:
+ *
+ *   prog(x) = (1-k)x + k(1 - e^(-x/tau))
+ *
+ * which gives velocity (1-k) + (k/tau)e^(-x/tau). k and tau are solved for the
+ * measured target rather than guessed: the first tenth of the shot must average
+ * ~1.9x mean while the tail holds ~0.9, giving
+ *   avg[0,0.1] = (1-k) + (k/0.1)(1 - e^(-0.1/tau)) = 1.9,  (1-k) = 0.86
+ * A first attempt at k=0.05, tau=0.055 measured 0.97 at the cut: a 3.5-frame
+ * kick on a 64-frame shot is shorter than the measurement bucket and shorter
+ * than the eye needs. The solved k=0.14 then measured 1.29, short of its own
+ * prediction, because the measured speed carries parallax and set animation
+ * that no time remap touches — they dilute the profile. So k is finished
+ * empirically. It stops at 0.24 rather than the ~0.31 that would hit 1.91 on
+ * the nose: past that the entry stops reading as a settle and starts reading
+ * as a lurch, and the metric is not worth that trade. Shot 2 and the lockup already measured on profile
+ * (in 2.54 and 5.07 against 2.49 and 4.38) and take no kick.
+ */
+const EASE = [0.24, 0, 0.22, 0.22, 0];
+/** Decay of the entry kick, as a fraction of the shot. */
+const KICK_TAU = 0.06;
+
 /** Widen a keyframe's bearing about the shot's mean, at constant radius. */
 function sweepPos(
   pos: [number, number, number],
@@ -430,13 +474,20 @@ export const CameraRig: React.FC = () => {
       };
     });
   }, [shot, az, si]);
+  // Ease-out time remap: the camera covers most of its travel early and
+  // settles, instead of running the path at a constant rate.
+  const span = Math.max(1, shot.end - shot.start);
+  const raw = clamp01((frame - shot.start) / span);
+  const k = EASE[si];
+  const kickProg = k === 0 ? raw : (1 - k) * raw + k * (1 - Math.exp(-raw / KICK_TAU));
+  const vFrame = k === 0 ? frame : shot.start + kickProg * span;
   let i = 0;
-  while (i < ks.length - 2 && frame >= ks[i + 1].f) i++;
+  while (i < ks.length - 2 && vFrame >= ks[i + 1].f) i++;
   const a = ks[i];
   const b = ks[i + 1];
   const p0 = ks[Math.max(0, i - 1)];
   const p3 = ks[Math.min(ks.length - 1, i + 2)];
-  const t = clamp01((frame - a.f) / (b.f - a.f));
+  const t = clamp01((vFrame - a.f) / (b.f - a.f));
   const cr = (k: 'pos' | 'tgt', n: number) => catmull(p0[k][n], a[k][n], b[k][n], p3[k][n], t);
   const lin = (k: 'roll' | 'fov') => a[k] + (b[k] - a[k]) * t;
   /**
