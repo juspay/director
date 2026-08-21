@@ -348,15 +348,38 @@ export const CameraRig: React.FC = () => {
     // scales.
     const tv = TRAVEL[si];
     const mid = swept[Math.floor(swept.length / 2)];
-    const lerp3 = (a: [number, number, number], b: [number, number, number]): [number, number, number] =>
-      [b[0] + (a[0] - b[0]) * tv, b[1] + (a[1] - b[1]) * tv, b[2] + (a[2] - b[2]) * tv];
-    return swept.map((k) => ({
-      ...k,
-      pos: lerp3(k.pos, mid.pos),
-      tgt: lerp3(k.tgt, mid.tgt),
-      roll: mid.roll + (k.roll - mid.roll) * tv,
-      fov: mid.fov + (k.fov - mid.fov) * tv,
-    }));
+    /**
+     * DIRECTION ONLY — the camera's distance to its subject must not change.
+     *
+     * Scaling the whole path toward the middle key also shortened the radius
+     * at each end, and the distance haze is ranged per beat off exactly that
+     * distance ("the range has to travel with the camera"). Compressing the
+     * path desynchronised it: the lockup fogged to flat white, 18% of its
+     * pixels blown against the reference's 0.04%, and every macro shot drifted
+     * bright. So the radius is restored after the lerp and only the BEARING
+     * and elevation compress — the shot keeps its own dolly, and loses only
+     * the orbit that was making it fast.
+     */
+    const sub = (a: [number, number, number], b: [number, number, number]) =>
+      [a[0] - b[0], a[1] - b[1], a[2] - b[2]] as [number, number, number];
+    const len = (v: [number, number, number]) => Math.hypot(v[0], v[1], v[2]) || 1;
+    return swept.map((k) => {
+      const v = sub(k.pos, k.tgt);
+      const r = len(v);
+      const mv = sub(mid.pos, mid.tgt);
+      const ml = len(mv);
+      // blend the unit bearing toward the middle key's, then restore |v|
+      const bx = mv[0] / ml + (v[0] / r - mv[0] / ml) * tv;
+      const by = mv[1] / ml + (v[1] / r - mv[1] / ml) * tv;
+      const bz = mv[2] / ml + (v[2] / r - mv[2] / ml) * tv;
+      const bl = Math.hypot(bx, by, bz) || 1;
+      return {
+        ...k,
+        pos: [k.tgt[0] + (bx / bl) * r, k.tgt[1] + (by / bl) * r, k.tgt[2] + (bz / bl) * r] as [number, number, number],
+        roll: mid.roll + (k.roll - mid.roll) * tv,
+        fov: k.fov,
+      };
+    });
   }, [shot, az, si]);
   let i = 0;
   while (i < ks.length - 2 && frame >= ks[i + 1].f) i++;

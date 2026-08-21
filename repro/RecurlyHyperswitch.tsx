@@ -262,16 +262,17 @@ export const DapplePlane: React.FC = () => {
   // t=8.5), but the reference's HOLD is nearly still (0.23 mean delta vs our
   // 0.57 when the fast drift ran flat) — so the pools coast to a drift after
   // the settle.
-  /* Halved. Freezing the dapple outright dropped shot 2's measured speed from
-     2.66 to 1.88 px/frame (reference 1.79) and the lockup's field churn from
-     1.66 to 0.71 (reference 0.65) — the drifting pools were reading as camera
-     motion. The reference does drift, so this keeps the motion and takes the
-     rate down to where it stops dominating. */
-  const rate = interpolate(frame, [280, 330], [0.0009, 0.0003], {
+  /* NOT a free knob. Halving this to cut measured churn moved which pools sit
+     over the composition at any given frame — and since the plane is a
+     MULTIPLY, the lockup's shading and tint are a function of exactly that.
+     The result was 17.9% of the lockup's pixels blown against the reference's
+     0.04%, with every macro shot drifting bright alongside. The drift rate is
+     part of the grade, not just a motion parameter. */
+  const rate = interpolate(frame, [280, 330], [0.0017, 0.00045], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const drift = frame <= 280 ? frame * 0.0009 : 280 * 0.0009 + (frame - 280) * rate;
+  const drift = frame <= 280 ? frame * 0.0017 : 280 * 0.0017 + (frame - 280) * rate;
   map.offset.set(0.05 + drift, 0.08 + drift * 0.65);
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 1.6, 0]} renderOrder={5}>
