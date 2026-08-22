@@ -296,7 +296,7 @@ const SWEEP = [0.95, 0.45, 1.3, 1.3, 1.0];
  * Units are world units of total travel across the shot, centred on the
  * existing path so the mid-shot framing is unchanged.
  */
-const TRUCK = [0.0, 1.20, 0.30, 0.30, 0.0];
+const TRUCK = [0.0, 0.27, 0.30, 0.30, 0.0];
 
 /**
  * Per-shot TRAVEL scale — the camera was moving far too fast, and the metric
@@ -401,6 +401,46 @@ const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
  * as a lurch, and the metric is not worth that trade. Shot 2 and the lockup already measured on profile
  * (in 2.54 and 5.07 against 2.49 and 4.38) and take no kick.
  */
+/**
+ * ORBIT / ARCH / ROLLSWEEP / PUSH — the camera arcs, it does not slide.
+ *
+ * Measured, not guessed. Tracking both films and reading the camera-centre
+ * path in image space: over shot 2 the reference travels 147 px but NETS only
+ * 20 — it climbs away, sweeps across the top and comes back down, an arch.
+ * This scene travelled a comparable 133 px and netted 133: a ruler-straight
+ * horizontal slide, x span 133 px against y span 9. Straightness (net/path)
+ * 0.14 against 1.00.
+ *
+ * That is the whole "the motion is not smooth" complaint. An arc and a slide
+ * can share a mean speed, an easing profile and a post-cut magnitude — every
+ * number tuned over the preceding passes — and look nothing alike. The truck
+ * added here to close a frame-delta gap is precisely what made the path
+ * straight; its own comment promised "pure translation, no orbit", which is
+ * the defect stated as an intention.
+ *
+ * An orbit is the wrong shape: it holds the target centred, so the framing
+ * barely moves and the measured path collapsed to 2.9 px. The reference's
+ * FRAMING travels the arch, so eye and look-at move together — TRUCK carries
+ * the net lateral displacement and CRANE lifts out and back over the shot,
+ * contributing path with no net, which is what bends a straight line into an
+ * arch. ROLLSWEEP accumulates roll across the shot, PUSH closes distance.
+ *
+ * CRANE is NEGATIVE because the reference's framing RISES: plotting the path
+ * showed its arch climbing 55 px and returning, where a positive crane sent
+ * ours down off the bottom of the same axes. Straightness alone could not see
+ * that — an arch and its mirror image score identically — which is why the
+ * path is plotted and looked at, not just reduced to a number.
+ *
+ * Only shot 2 is calibrated. Phase correlation and the affine centre agree
+ * there and both are clean on that framing — a pure roll and a pure dolly
+ * rendered through this very set produce under 6 px of phantom path. On the
+ * macro framings the same controls fabricate 67-102 px, so shots 3-5 have no
+ * validated path measurement yet and are left alone.
+ */
+const CRANE = [0, -0.40, 0, 0, 0];
+const ROLLSWEEP = [0, 0.255, 0, 0, 0];
+const PUSH = [0, 0.062, 0, 0, 0];
+
 const EASE = [0.46, 0.40, 0.44, 0.56, 0];
 /** Decay of the entry kick, as a fraction of the shot. */
 const KICK_TAU = 0.06;
@@ -533,14 +573,22 @@ export const CameraRig: React.FC = () => {
   // Truck along the camera's right vector, applied to the eye and the look-at
   // together so the move is pure translation — no orbit, no size change.
   const prog = kickProg - 0.5;   // eased, like the rest of the move
+  const push = 1 - PUSH[si] * kickProg;
+  const ox = (px - tx) * push;
+  const oy = (py - ty) * push;
+  const oz = (pz - tz) * push;
+  // Truck and crane, applied to the eye and the look-at together so both are
+  // pure translation. Truck is monotone and carries the net; crane goes out
+  // and back, so it lengthens the path without moving the endpoint — an arch.
   const fx = tx - px;
   const fz = tz - pz;
   const fl = Math.hypot(fx, fz) || 1;
   const rx = (fz / fl) * TRUCK[si] * TRAVEL[si] * prog;
   const rz = (-fx / fl) * TRUCK[si] * TRAVEL[si] * prog;
-  camera.position.set(px + rx, py, pz + rz);
-  camera.lookAt(new THREE.Vector3(tx + rx, ty, tz + rz));
-  camera.rotateZ(lin('roll'));
+  const ry = CRANE[si] * Math.sin(Math.PI * kickProg);
+  camera.position.set(tx + ox + rx, ty + oy + ry, tz + oz + rz);
+  camera.lookAt(new THREE.Vector3(tx + rx, ty + ry, tz + rz));
+  camera.rotateZ(lin('roll') + ROLLSWEEP[si] * prog);
   (camera as THREE.PerspectiveCamera).fov = lin('fov');
   camera.updateProjectionMatrix();
   return null;
