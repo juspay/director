@@ -416,12 +416,26 @@ const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
  * parameter is deliberately allowed past 1 so the pose can carry beyond the
  * final key and settle back onto it, which is what an overshoot IS.
  */
-const SPRING_DAMP = [5.0, 3.6, 3.2, 4.0, 22];
+const SPRING_DAMP = [11.0, 11.0, 10.0, 10.0, 26];
 const SPRING_STIFF = [100, 100, 100, 100, 120];
 const OVERSHOOT_MAX = 1.6;
 
 const CRANE = [0, -0.40, 0, 0, 0];
-const ROLLSWEEP = [0, 0.255, 0, 0, 0];
+/**
+ * Roll per shot, set from a CALIBRATED measurement.
+ *
+ * The reference rolls +45.5 / +21.9 / +12.5 / +24.1 degrees across shots 1-4.
+ * This scene rolled -59.7 / +21.7 / -25.1 / +25.8: shots 1 and 3 turned the
+ * wrong way entirely. The tracker behind those numbers is calibrated on this
+ * very set against known camera moves and reads roll to within 1.3 degrees on
+ * these four shots; shot 5 fails that calibration (4.1 deg roll error, 19.5%
+ * zoom error) so it is left at zero and claimed for nothing.
+ *
+ * A log-polar cross-check appeared to corroborate shot 1 and was discarded:
+ * run against a pure truck with zero rotation it reports up to 180 degrees of
+ * phantom roll, so its agreement carried no information.
+ */
+const ROLLSWEEP = [1.836, 0.255, 0.656, 0, 0];
 const PUSH = [0, 0.062, 0, 0, 0];
 
 /** Decay of the entry kick, as a fraction of the shot. */
@@ -572,7 +586,11 @@ export const CameraRig: React.FC = () => {
   const fl = Math.hypot(fx, fz) || 1;
   const rx = (fz / fl) * TRUCK[si] * TRAVEL[si] * prog;
   const rz = (-fx / fl) * TRUCK[si] * TRAVEL[si] * prog;
-  const ry = CRANE[si] * Math.sin(Math.PI * kickProg);
+  // clamp01 on the arch argument: the spring drives kickProg past 1, and
+  // sin(PI * x) turns NEGATIVE there, which inverted the crane at the end of
+  // the shot and flattened the arch back into a line. The spring should carry
+  // the pose past its final key, not run the arch backwards.
+  const ry = CRANE[si] * Math.sin(Math.PI * clamp01(kickProg));
   camera.position.set(tx + ox + rx, ty + oy + ry, tz + oz + rz);
   camera.lookAt(new THREE.Vector3(tx + rx, ty + ry, tz + rz));
   camera.rotateZ(lin('roll') + ROLLSWEEP[si] * prog);
