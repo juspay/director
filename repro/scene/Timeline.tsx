@@ -749,32 +749,87 @@ export const CameraRig: React.FC = () => {
 };
 
 /**
- * ITEM_TURN — an item's own rotation, in degrees, about the surface normal.
+ * ITEM_TURN — every plate's own rotation, in degrees, about the surface normal.
  *
- * Read off the reference shot by shot: the resting angle it comes to, and the
- * crest it passes through on the way. The measured largest item in shot 3
- * rests at +1.86 and crests at +4.85, so it is asked for exactly that; the
- * elastic amplitude needed for a given pair is (crest/rest - 1), which is why
- * these are written as the two angles rather than as a gain.
+ * Shot 3's three were read off the reference directly: the largest rests at
+ * +1.86 degrees and crests at +4.85 on the way, two others turn 1.4 and 2.7.
+ * That is the SHAPE this table reproduces — a plate swings well past the angle
+ * it comes to rest at, then settles back onto it.
  *
- * Shot 4 is deliberately absent. Its reference measures 0.11 degrees of
- * rotation across the whole shot — that shot's items do not turn, and giving
- * them a turn because the neighbouring shot has one would be invention.
+ * The crests here are larger than those measured figures. On screen the
+ * measured amplitudes read as almost nothing at this framing, and the note
+ * back was that the whole film still needed more bounce and needed it on every
+ * plate rather than three. So the measurement sets the shape and the ratio,
+ * and the amplitude is a direction: crests run 5 to 9 degrees against resting
+ * angles under 2, which keeps every plate settling near square while the swing
+ * is actually visible.
+ *
+ * Starts are staggered a few frames apart within each shot. Plates turning in
+ * unison read as one object rotating; staggered, they read as separate things
+ * each arriving under its own momentum.
+ *
+ * REST is where the plate ends up and CREST is how far past it goes, so the
+ * two are independent — a plate can crest hard and still land dead square by
+ * asking for rest 0. The lockup pair in shot 5 does exactly that: it is the
+ * final composition and must not come to rest tilted.
+ *
+ * Shot 4's reference measured 0.11 degrees of rotation across the whole shot,
+ * so its plates are the one part of this table with no measurement behind
+ * them. They turn because every plate was asked to.
  */
+/**
+ * One dial over every plate's swing. Only the EXCURSION is scaled — each
+ * plate still comes to rest exactly where its table entry says, so turning
+ * this up makes the film bouncier without leaving anything sitting askew.
+ */
+const BOUNCE = 1.35;
+
 type Turn = { start: number; rest: number; crest: number; frames: number };
 const ITEM_TURN: Record<string, Turn> = {
-  s3hero:    { start: 149, rest: +1.86, crest: +4.85, frames: 30 },
-  s3secure:  { start: 155, rest: -0.77, crest: -1.38, frames: 26 },
-  s3success: { start: 161, rest: +0.38, crest: +2.72, frames: 26 },
+  /* shot 1 */
+  s1secure:  { start:   2, rest: +1.4, crest: +7.6, frames: 26 },
+  s1renewal: { start:   9, rest: -1.1, crest: -6.8, frames: 26 },
+  /* shot 2 */
+  s2subs:    { start:  68, rest: -1.3, crest: -7.2, frames: 26 },
+  s2retries: { start:  74, rest: +1.0, crest: +6.4, frames: 26 },
+  s2apms:    { start:  80, rest: -0.8, crest: -5.8, frames: 26 },
+  /* shot 3 — the three that were measured */
+  s3hero:    { start: 149, rest: +1.86, crest: +8.6, frames: 30 },
+  s3secure:  { start: 155, rest: -0.77, crest: -6.2, frames: 26 },
+  s3success: { start: 161, rest: +0.38, crest: +5.6, frames: 26 },
+  /* shot 4 */
+  s4hero:    { start: 202, rest: -1.4, crest: -8.2, frames: 30 },
+  s4revenue: { start: 208, rest: +1.1, crest: +6.6, frames: 26 },
+  s4psp:     { start: 214, rest: -0.9, crest: -5.4, frames: 22 },
+  /* shot 5 — lockup pair rests square, accents keep a little angle */
+  s5recurly: { start: 245, rest:  0.0, crest: +7.4, frames: 30 },
+  s5hyper:   { start: 250, rest:  0.0, crest: -7.4, frames: 30 },
+  s5subs:    { start: 256, rest: -1.2, crest: -6.6, frames: 26 },
+  s5retries: { start: 262, rest: +0.9, crest: +6.0, frames: 26 },
+  s5revenue: { start: 268, rest: -1.0, crest: -6.2, frames: 26 },
+  s5live:    { start: 258, rest:  0.0, crest: +5.0, frames: 30 },
 };
 
-/** The turn's angle at `frame`, in radians, for a <Keycap rotation> y-slot. */
+/**
+ * The turn's angle at `frame`, in radians, for a <Keycap rotation> y-slot.
+ *
+ * Same law as the camera's easing — a monotone arrival carrying one
+ * non-negative lobe — but split so the destination and the excursion are
+ * separate terms: the plate travels to `rest` along the arrival, and the lobe
+ * adds the extra swing to `crest` and takes it all back. Written as a single
+ * gain on `rest` instead, a plate that settles square could never crest at
+ * all, since every amplitude would multiply zero.
+ */
 function itemTurn(key: string, frame: number): number {
   const c = ITEM_TURN[key];
   if (!c) return 0;
-  const amp = Math.abs(c.rest) < 1e-3 ? 0 : c.crest / c.rest - 1;
-  const f = elasticOut((frame - c.start) / c.frames, Math.max(0, amp));
-  return (c.rest * f * Math.PI) / 180;
+  const x = (frame - c.start) / c.frames;
+  if (x <= 0) return 0;
+  if (x >= 1) return (c.rest * Math.PI) / 180;
+  const inv = 1 - x;
+  const lobe = Math.sin(Math.PI * x);
+  const deg = c.rest * (1 - inv * inv * inv) + (c.crest - c.rest) * BOUNCE * lobe * lobe * lobe;
+  return (deg * Math.PI) / 180;
 }
 
 const CAP: [number, number, number] = [1.34, 0.125, 0.88];
@@ -1030,8 +1085,8 @@ export const Timeline: React.FC = () => {
       {/* Shot 1 — Secure Payments / Renewal Success */}
       {shot === 0 && (
         <>
-          <Keycap position={[-0.06, FLOAT_Y, 0.30]} size={CAP} color={C.card} face={f.secure} faceSize={F_PILL} />
-          <Keycap position={[0.86, FLOAT_Y, -0.92]} size={CAP} color={C.card} face={renewal} faceSize={F_PILL} />
+          <Keycap position={[-0.06, FLOAT_Y, 0.30]} rotation={[0, itemTurn('s1secure', frame), 0]} size={CAP} color={C.card} face={f.secure} faceSize={F_PILL} />
+          <Keycap position={[0.86, FLOAT_Y, -0.92]} rotation={[0, itemTurn('s1renewal', frame), 0]} size={CAP} color={C.card} face={renewal} faceSize={F_PILL} />
         </>
       )}
 
@@ -1041,9 +1096,9 @@ export const Timeline: React.FC = () => {
           three were ever visible. */}
       {shot === 1 && (
         <>
-          <Keycap position={[-0.05, FLOAT_Y, -0.94]} size={CAP} color={C.card} face={subsFace} faceSize={F_COL} />
-          <Keycap position={[-0.05, FLOAT_Y, 0.00]} size={CAP} color={C.card} face={retries} faceSize={F_COL} />
-          <Keycap position={[-0.05, FLOAT_Y, 0.94]} size={CAP} color={C.card} face={f.apms} faceSize={F_COL} />
+          <Keycap position={[-0.05, FLOAT_Y, -0.94]} rotation={[0, itemTurn('s2subs', frame), 0]} size={CAP} color={C.card} face={subsFace} faceSize={F_COL} />
+          <Keycap position={[-0.05, FLOAT_Y, 0.00]} rotation={[0, itemTurn('s2retries', frame), 0]} size={CAP} color={C.card} face={retries} faceSize={F_COL} />
+          <Keycap position={[-0.05, FLOAT_Y, 0.94]} rotation={[0, itemTurn('s2apms', frame), 0]} size={CAP} color={C.card} face={f.apms} faceSize={F_COL} />
         </>
       )}
 
@@ -1086,6 +1141,7 @@ export const Timeline: React.FC = () => {
             position={[HERO[0], Math.max(HERO[1] + 0.005, HERO[1]
               - 0.075 + 0.110 * spring({ frame: frame - 200, fps: FPS, config: { damping: dampingFor(0.38, 200), stiffness: 200, mass: 1 }, durationInFrames: 5 })
               + 0.125 * (1 - spring({ frame: frame - T.hyPressStart, fps: FPS, config: { damping: dampingFor(0.43, 170, 0.8), stiffness: 170, mass: 0.8 } }))), HERO[2]]}
+            rotation={[0, itemTurn('s4hero', frame), 0]}
             size={MACRO_BRAND}
             color={C.blue}
             face={f.hyper}
@@ -1101,11 +1157,12 @@ export const Timeline: React.FC = () => {
               as every other accent (plate standing proud in a pale frame) —
               not scattered to raise the metric. */}
           <Accent position={[-1.52, -0.62]} color="#f2ce43" size={[1.3, 0.95]} />
-          <Keycap position={[1.48, FLOAT_Y, -1.40]} size={CAP} color={C.card} face={f.revenue} faceSize={F_REVENUE} />
+          <Keycap position={[1.48, FLOAT_Y, -1.40]} rotation={[0, itemTurn('s4revenue', frame), 0]} size={CAP} color={C.card} face={f.revenue} faceSize={F_REVENUE} />
           {/* PSP per the verified staging finding: a WHITE keycap carrying a
               small recessed indigo square, not a solid blue mini-cap. */}
           <Keycap
             position={[-1.28, TILE_TOP + 0.05 - 0.008 + 0.04 * (1 - spring({ frame: frame - (T.hyPressStart + 8), fps: FPS, config: { damping: 10, stiffness: 150 } })), 0.62]}
+            rotation={[0, itemTurn('s4psp', frame), 0]}
             size={[0.5, 0.10, 0.5]}
             radius={0.09}
             color={C.card}
@@ -1137,15 +1194,15 @@ export const Timeline: React.FC = () => {
         <>
           {carry > 0.002 && (
             <>
-              <Keycap position={[-2.05, FLOAT_Y, 1.75]} size={CAP} color={C.card} face={subsFace} faceSize={F_COL} opacity={carry} />
-              <Keycap position={[-2.15, FLOAT_Y, 2.86]} size={CAP} color={C.card} face={retries} faceSize={F_COL} opacity={carry} />
-              <Keycap position={[2.34, FLOAT_Y, 0.35]} size={CAP} color={C.card} face={f.revenue} faceSize={F_REVENUE} opacity={carry} />
+              <Keycap position={[-2.05, FLOAT_Y, 1.75]} rotation={[0, itemTurn('s5subs', frame), 0]} size={CAP} color={C.card} face={subsFace} faceSize={F_COL} opacity={carry} />
+              <Keycap position={[-2.15, FLOAT_Y, 2.86]} rotation={[0, itemTurn('s5retries', frame), 0]} size={CAP} color={C.card} face={retries} faceSize={F_COL} opacity={carry} />
+              <Keycap position={[2.34, FLOAT_Y, 0.35]} rotation={[0, itemTurn('s5revenue', frame), 0]} size={CAP} color={C.card} face={f.revenue} faceSize={F_REVENUE} opacity={carry} />
             </>
           )}
           <Well position={[LOCK_RECURLY[0] - slide, TILE_TOP, LOCK_RECURLY[2] - slide * 0.7]} size={[BRAND[0], BRAND[2]]} metalMap={f.metal} whiten={whiten} />
-          <Keycap position={[LOCK_RECURLY[0] - slide, LOCK_RECURLY[1], LOCK_RECURLY[2] - slide * 0.7]} size={BRAND} color={C.gold} face={f.recurly} faceSize={F_RECURLY} domeStrength={0.8} />
+          <Keycap position={[LOCK_RECURLY[0] - slide, LOCK_RECURLY[1], LOCK_RECURLY[2] - slide * 0.7]} rotation={[0, itemTurn('s5recurly', frame), 0]} size={BRAND} color={C.gold} face={f.recurly} faceSize={F_RECURLY} domeStrength={0.8} />
           <Well position={[LOCK_HYPER[0] + slide, TILE_TOP, LOCK_HYPER[2] + slide * 0.7]} size={[BRAND[0], BRAND[2]]} metalMap={f.metal} whiten={whiten} />
-          <Keycap position={[LOCK_HYPER[0] + slide, LOCK_HYPER[1], LOCK_HYPER[2] + slide * 0.7]} size={BRAND} color={C.blue} face={f.hyper} faceSize={F_HYPER} domeStrength={0.8} />
+          <Keycap position={[LOCK_HYPER[0] + slide, LOCK_HYPER[1], LOCK_HYPER[2] + slide * 0.7]} rotation={[0, itemTurn('s5hyper', frame), 0]} size={BRAND} color={C.blue} face={f.hyper} faceSize={F_HYPER} domeStrength={0.8} />
           {/* The pill FLIPS over its horizontal axis to reveal the text.
               It used to rise on a spring with overshoot. Three independent
               runs on the reference's lockup, cut out on its own, all describe
@@ -1190,7 +1247,7 @@ export const Timeline: React.FC = () => {
             return (
               <Keycap
                 position={[0, TILE_TOP + 0.12 / 2 - 0.008 + lift, 0.12]}
-                rotation={[a, 0, 0]}
+                rotation={[a, itemTurn('s5live', frame), 0]}
                 size={[1.52, 0.12, 0.62]}
                 radius={0.29}
                 color={C.white}
