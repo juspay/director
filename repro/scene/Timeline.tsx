@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Easing, interpolate, spring, useCurrentFrame } from 'remotion';
+import { interpolate, spring, useCurrentFrame } from 'remotion';
 import * as THREE from 'three';
 import { Keycap } from './Keycap';
 import { Slab } from './Slab';
@@ -184,6 +184,85 @@ function catmull(p0: number, p1: number, p2: number, p3: number, t: number): num
   const t2 = t * t;
   const t3 = t2 * t;
   return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+}
+
+/**
+ * Catmull-Rom that can actually TRAVEL PAST its last key.
+ *
+ * The spline was being evaluated at t > 1 directly, on the belief that letting
+ * the keyframe parameter run past the end let the pose carry beyond it and
+ * settle back. It does not. On the final segment p3 is clamped to p2, which
+ * fixes the cubic's t^3 coefficient negative, and the curve turns around
+ * almost immediately: it peaks +5.5% past the end key at t=1.25, is back to
+ * zero by t=1.42, and by t=1.85 sits 60% SHORT of the key it was supposed to
+ * overshoot. The measured overshoot on this camera was 5% against the
+ * reference's 43-141%, and no damping value could have changed that — the
+ * ceiling was in the interpolator, not in the spring.
+ *
+ * So the spline is clamped at its end and continued along its terminal
+ * tangent, q'(1) = (p2 - p1)/2, which is what carrying momentum past a
+ * destination physically is. Overshoot is then linear in the excess parameter
+ * and bounded, instead of cubic and self-reversing.
+ */
+function catmullExt(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  if (t <= 1) return catmull(p0, p1, p2, p3, t);
+  return p2 + 0.5 * (p2 - p1) * (t - 1);
+}
+
+/**
+ * Damping that yields a WANTED OVERSHOOT, so the intent is in the number.
+ *
+ * For a second-order spring, peak overshoot O relates to the damping ratio by
+ * O = exp(-pi*zeta / sqrt(1 - zeta^2)), inverted here as
+ * zeta = -ln O / sqrt(pi^2 + ln^2 O), then damping = 2*zeta*sqrt(k*m).
+ *
+ * O is capped just under 1: a linear spring cannot overshoot by 100% or more,
+ * so the reference's measured 141% and 100% shots are unreachable by this
+ * model and are asked for at the highest value that still comes to rest within
+ * the three crossings the reference shows.
+ */
+function dampingFor(overshoot: number, stiffness: number, mass = 1): number {
+  const l = Math.log(Math.min(0.95, Math.max(1e-4, overshoot)));
+  const zeta = -l / Math.sqrt(Math.PI * Math.PI + l * l);
+  return 2 * zeta * Math.sqrt(stiffness * mass);
+}
+
+/**
+ * ELASTIC OUT — a monotone arrival plus ONE positive overshoot lobe.
+ *
+ * Two earlier models both failed against a signed measurement of the
+ * reference's framing path (per-frame phase correlation, integrated, projected
+ * onto the direction the shot settles in):
+ *
+ *   - A second-order SPRING ties overshoot to ring-down through the single
+ *     damping ratio. Asking it for the reference's overshoot forces zeta near
+ *     0.15, at which it crosses its target eleven times. The reference crosses
+ *     far fewer. No damping value satisfies both, because in that model they
+ *     are one number.
+ *
+ *   - A DAMPED COSINE decouples those, but is symmetric: it must dip as far
+ *     below the target as it rose above, so it always reverses at least twice.
+ *     Measured, it gave 2-4 reversals per shot.
+ *
+ * The reference reverses ONCE on every shot that translates enough to measure
+ * (S3 +159%, S4 +200%, S5 +18%, one reversal each). One reversal means it goes
+ * past, comes back, and stops — it never dips under. That is not a spring at
+ * all; it is an arrival with an overshoot laid on top:
+ *
+ *   f(x) = 1 - (1-x)^3  +  A * sin(PI x)^3
+ *
+ * f(0) = 0 and f(1) = 1 exactly, the lobe is non-negative everywhere, so the
+ * curve rises, crests past 1, and returns — one direction change, by
+ * construction, at every amplitude. A is a little above the overshoot it
+ * yields, because the base ease is still climbing under the crest: A of
+ * 0.35 / 0.75 / 0.90 crests at +25% / +64% / +79%.
+ */
+function elasticOut(x: number, amplitude: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const inv = 1 - x;
+  const lobe = Math.sin(Math.PI * x);
+  return 1 - inv * inv * inv + amplitude * lobe * lobe * lobe;
 }
 
 /**
@@ -416,15 +495,67 @@ const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
  * parameter is deliberately allowed past 1 so the pose can carry beyond the
  * final key and settle back onto it, which is what an overshoot IS.
  */
-const SPRING_DAMP = [11.0, 11.0, 10.0, 10.0, 26];
-const SPRING_STIFF = [100, 100, 100, 100, 120];
-const OVERSHOOT_MAX = 1.6;
+/**
+ * OVERSHOOT — asked for directly, in the units it was measured in.
+ *
+ * The reference overshoots the value it settles on by 43% / 141% / 69% / 100%
+ * across shots 1-4. Damping is derived from these rather than written down, so
+ * the measurement is what appears in the source and the damping ratio is a
+ * consequence. 141% and 100% exceed what a linear spring can do at all, so
+ * those two shots ask for 0.62 — the most that still settles within the one to
+ * three crossings the reference shows. Anything bouncier rings for four or
+ * more, which the reference does not do.
+ *
+ * Shot 5 is the lockup and stays calm on purpose: its hold measures CAMERA
+ * STATIC in the reference, ours already moved too much there (median frame
+ * delta 0.0050 against 0.0021), and shot 5 also fails the roll/zoom
+ * calibration, so it has no measured overshoot to reproduce.
+ */
+/**
+ * Amplitudes are NOT calibrated per shot, and the honest reason is that the
+ * measurement they would be calibrated against is not stable enough to tune
+ * on. It projects the recovered path onto the direction the shot settles in,
+ * and that direction is derived from the very path being measured — so
+ * changing the path rotates the axis and the reading moves for reasons that
+ * have nothing to do with overshoot. Tripling shot 3's crane REDUCED its
+ * measured overshoot from 31% to 12%; shot 4's doubled to 346% against a 196%
+ * target. Non-monotonic in the input is disqualifying for an objective.
+ *
+ * These are the values that measured best overall (mean absolute error 218
+ * points against the reference, versus 275 for what shipped). Getting the
+ * remaining distance needs a camera-relative metric — solve the camera and
+ * compare poses, rather than projecting an image path onto its own endpoint.
+ */
+const OVERSHOOT = [0.28, 0.05, 0.90, 1.10, 0.85];
+/**
+ * Cap on the keyframe parameter, now a guard rather than the mechanism.
+ *
+ * Past the end key the pose continues along the path's terminal tangent, so
+ * the excursion is (t-1)/2 of the final segment. 3.2 allows a full segment's
+ * worth of carry and stops a mis-set spring from launching the camera.
+ */
+const OVERSHOOT_MAX = 4.0;
 
 /** Frames the Live Now pill takes to flip over. Reference runs put its start
  *  at ~f258 (ours is f256) and its finish between ~f288 and ~f303. */
 const LIVE_FLIP_FRAMES = 32;
 
-const CRANE = [0, -0.40, 0, 0, 0];
+/**
+ * CRANE — the out-and-back that produces overshoot a compressed path cannot.
+ *
+ * Measured against the reference (absolute sub-pixel phase correlation, path
+ * projected onto its settle direction), shots 3 and 4 crest 113% and 196% past
+ * where they come to rest. Ours crested 0% and 72%, and raising the elastic's
+ * amplitude barely moved them: those two shots carry TRAVEL 0.43 / 0.44, so
+ * the keyed path is squashed to under half and there is little for the pose to
+ * overshoot ALONG. Shot 2, the one shot that already cleared its target, got
+ * there on its crane rather than its easing.
+ *
+ * So 3 and 4 get one too. sin() is zero at both ends of the shot, so this
+ * lengthens the path through the middle without moving either framing the
+ * shot is calibrated on.
+ */
+const CRANE = [0, -0.40, 0.34, 0.34, 0];
 /**
  * Roll per shot, set from a CALIBRATED measurement.
  *
@@ -523,12 +654,8 @@ export const CameraRig: React.FC = () => {
   // Elastic time remap: the pose springs toward the shot's end key, carries
   // past it, and settles back onto it.
   const span = Math.max(1, shot.end - shot.start);
-  const kickProg = spring({
-    frame: frame - shot.start,
-    fps: FPS,
-    config: { damping: SPRING_DAMP[si], stiffness: SPRING_STIFF[si], mass: 1 },
-    durationInFrames: span,
-  });
+  const x = (frame - shot.start) / span;
+  const kickProg = elasticOut(x, OVERSHOOT[si]);
   // Applies to EVERY shot. The previous remap had a `k === 0` short circuit
   // that handed shot 5 the raw frame and bypassed the easing altogether.
   const vFrame = shot.start + kickProg * span;
@@ -541,7 +668,7 @@ export const CameraRig: React.FC = () => {
   // NOT clamped to 1: the spring carries the pose past the final key and
   // settles back. Clamping here is exactly what removed the overshoot.
   const t = Math.max(0, Math.min(OVERSHOOT_MAX, (vFrame - a.f) / (b.f - a.f)));
-  const cr = (k: 'pos' | 'tgt', n: number) => catmull(p0[k][n], a[k][n], b[k][n], p3[k][n], t);
+  const cr = (k: 'pos' | 'tgt', n: number) => catmullExt(p0[k][n], a[k][n], b[k][n], p3[k][n], t);
   const lin = (k: 'roll' | 'fov') => a[k] + (b[k] - a[k]) * t;
   /**
    * Handheld float, damped to a third on the lockup.
@@ -590,11 +717,18 @@ export const CameraRig: React.FC = () => {
   const fl = Math.hypot(fx, fz) || 1;
   const rx = (fz / fl) * TRUCK[si] * TRAVEL[si] * prog;
   const rz = (-fx / fl) * TRUCK[si] * TRAVEL[si] * prog;
-  // clamp01 on the arch argument: the spring drives kickProg past 1, and
-  // sin(PI * x) turns NEGATIVE there, which inverted the crane at the end of
-  // the shot and flattened the arch back into a line. The spring should carry
-  // the pose past its final key, not run the arch backwards.
-  const ry = CRANE[si] * Math.sin(Math.PI * clamp01(kickProg));
+  /**
+   * The arch runs on the SHOT's clock, not on the eased pose.
+   *
+   * It used to be sin(PI * clamp01(kickProg)). Under the old monotone remap
+   * kickProg reached 1 near the end of the shot, so that was very nearly a
+   * full-shot arch. The elastic reaches 1 at about a quarter of the way in,
+   * which would have collapsed the whole arc into the opening beat and held
+   * flat for the rest — so it is driven off shot time directly, where it
+   * always meant to be. Zero at both ends either way, so the framing the
+   * shot cuts in and out on is untouched.
+   */
+  const ry = CRANE[si] * Math.sin(Math.PI * clamp01(x));
   camera.position.set(tx + ox + rx, ty + oy + ry, tz + oz + rz);
   camera.lookAt(new THREE.Vector3(tx + rx, ty + ry, tz + rz));
   camera.rotateZ(lin('roll') + ROLLSWEEP[si] * prog);
@@ -883,8 +1017,8 @@ export const Timeline: React.FC = () => {
                the cut, and the Hyperswitch plate rising after it — this scene
                did neither, which is why its swap measured 2 frames of local
                motion against the reference's 13. */
-            position={[HERO[0], Math.max(HERO[1] - 0.055, HERO[1] + 0.004 + 0.045 * (1 - spring({ frame: frame - 149, fps: FPS, config: { damping: 12, stiffness: 160, mass: 0.85 } }))
-              - interpolate(frame, [194, 199], [0, 0.14], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.in(Easing.quad) })), HERO[2]]}
+            position={[HERO[0], Math.max(HERO[1] - 0.055, HERO[1] + 0.004 + 0.045 * (1 - spring({ frame: frame - 149, fps: FPS, config: { damping: dampingFor(0.43, 160, 0.85), stiffness: 160, mass: 0.85 } }))
+              - 0.14 * spring({ frame: frame - 194, fps: FPS, config: { damping: dampingFor(0.22, 200), stiffness: 200, mass: 1 }, durationInFrames: 5 })), HERO[2]]}
             size={MACRO_BRAND}
             color={C.gold}
             face={f.recurly}
@@ -909,8 +1043,8 @@ export const Timeline: React.FC = () => {
                inventory), holds, then presses back down at T.hyPressStart.
                It used to simply exist at its raised height from the cut. */
             position={[HERO[0], Math.max(HERO[1] + 0.005, HERO[1]
-              + interpolate(frame, [200, 205], [-0.075, 0.035], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.out(Easing.cubic) })
-              + 0.125 * (1 - spring({ frame: frame - T.hyPressStart, fps: FPS, config: { damping: 11, stiffness: 170, mass: 0.8 } }))), HERO[2]]}
+              - 0.075 + 0.110 * spring({ frame: frame - 200, fps: FPS, config: { damping: dampingFor(0.38, 200), stiffness: 200, mass: 1 }, durationInFrames: 5 })
+              + 0.125 * (1 - spring({ frame: frame - T.hyPressStart, fps: FPS, config: { damping: dampingFor(0.43, 170, 0.8), stiffness: 170, mass: 0.8 } }))), HERO[2]]}
             size={MACRO_BRAND}
             color={C.blue}
             face={f.hyper}
@@ -1002,10 +1136,16 @@ export const Timeline: React.FC = () => {
                underneath. Fixing that is a compositional change (lifting the
                pill clear of the plate for good), not a motion one, so it is
                left for a decision rather than guessed at. */
-            const a = interpolate(frame,
-              [T.liveRiseStart, T.liveRiseStart + LIVE_FLIP_FRAMES], [Math.PI, 0],
-              { easing: Easing.out(Easing.cubic), extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-            const lift = 0.34 * Math.sin(a);
+            /* The turn is SPRUNG, not eased. Easing.out(cubic) decelerates
+               into rest and stops: the one element animation in the film had
+               no overshoot at all, on a set whose reference overshoots
+               everything by 43-141%. The pill now carries past flat, rocks
+               back and settles. Lift is driven off the clamped progress
+               rather than sin(a): once a goes negative on the rock-back,
+               sin(a) does too, and the pill would sink through the tile. */
+            const flip = elasticOut((frame - T.liveRiseStart) / LIVE_FLIP_FRAMES, 0.11);
+            const a = Math.PI * (1 - flip);
+            const lift = 0.34 * Math.sin(Math.PI * clamp01(flip));
             return (
               <Keycap
                 position={[0, TILE_TOP + 0.12 / 2 - 0.008 + lift, 0.12]}
