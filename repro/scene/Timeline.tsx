@@ -420,6 +420,10 @@ const SPRING_DAMP = [11.0, 11.0, 10.0, 10.0, 26];
 const SPRING_STIFF = [100, 100, 100, 100, 120];
 const OVERSHOOT_MAX = 1.6;
 
+/** Frames the Live Now pill takes to flip over. Reference runs put its start
+ *  at ~f258 (ours is f256) and its finish between ~f288 and ~f303. */
+const LIVE_FLIP_FRAMES = 32;
+
 const CRANE = [0, -0.40, 0, 0, 0];
 /**
  * Roll per shot, set from a CALIBRATED measurement.
@@ -754,18 +758,29 @@ export const Timeline: React.FC = () => {
    * runs of the animation inventory independently reported this icon moving
    * throughout shot 2 while ours held a single static texture.
    */
-  const subsFace = useMemo(() => {
-    const t = (frame - 76) / 18;                       // ~t2.53 onward
-    const k = t < 0 || t > 2 ? 1 : Math.cos(t * Math.PI);
-    return capabilityFaceV('Subscriptions', k >= 0 ? 'card' : 'cardPlus', false, 0, k);
-  }, [frame]);
+  /**
+   * STATIC. There is no icon animation here.
+   *
+   * This flipped through a card / card-plus swap because two Gemini runs
+   * reported the reference's Subscriptions icon moving through shot 2. A
+   * properly corroborated panel — three independent runs on each film, on the
+   * shot cut out on its own — says the reference's shot 2 is camera-only, 3 of
+   * 3, with an empty element list, while OURS was flagged 3 of 3 as having an
+   * icon morphing through several glyphs. The animation was ours, not the
+   * reference's, and it was built on the weaker of the two readings.
+   */
+  const subsFace = useMemo(
+    () => capabilityFaceV('Subscriptions', 'card', false, 0, 1),
+    [],
+  );
   /**
    * Live Now outline shimmer. Runs only from the pill's arrival, so the rise
    * itself is clean, and then continuously — the reference's shimmer is still
    * going at frame 380, the last window measured.
    */
   const liveFace = useMemo(
-    () => liveNowFace(frame < T.liveRiseEnd ? -1 : ((frame - T.liveRiseEnd) * 0.0075) % 1),
+    () => liveNowFace(frame < T.liveRiseStart + LIVE_FLIP_FRAMES ? -1
+      : ((frame - (T.liveRiseStart + LIVE_FLIP_FRAMES)) * 0.0075) % 1),
     [frame],
   );
   React.useEffect(() => () => { subsFace.dispose(); }, [subsFace]);
@@ -956,19 +971,53 @@ export const Timeline: React.FC = () => {
           <Keycap position={[LOCK_RECURLY[0] - slide, LOCK_RECURLY[1], LOCK_RECURLY[2] - slide * 0.7]} size={BRAND} color={C.gold} face={f.recurly} faceSize={F_RECURLY} domeStrength={0.8} />
           <Well position={[LOCK_HYPER[0] + slide, TILE_TOP, LOCK_HYPER[2] + slide * 0.7]} size={[BRAND[0], BRAND[2]]} metalMap={f.metal} whiten={whiten} />
           <Keycap position={[LOCK_HYPER[0] + slide, LOCK_HYPER[1], LOCK_HYPER[2] + slide * 0.7]} size={BRAND} color={C.blue} face={f.hyper} faceSize={F_HYPER} domeStrength={0.8} />
-          {/* The pill RISES at T.liveRiseStart with a spring overshoot —
-              the reference's one true entrance, timed by the spec. Before
-              that it is simply absent, exactly as in the reference. */}
-          {frame >= T.liveRiseStart && (
-            <Keycap
-              position={[0, TILE_TOP + 0.12 / 2 - 0.008 - 0.22 * (1 - spring({ frame: frame - T.liveRiseStart, fps: FPS, config: { damping: 9, stiffness: 150, mass: 0.9 } })), 0.12]}
-              size={[1.52, 0.12, 0.62]}
-              radius={0.29}
-              color={C.white}
-              face={liveFace}
-              faceSize={F_LIVE}
-            />
-          )}
+          {/* The pill FLIPS over its horizontal axis to reveal the text.
+              It used to rise on a spring with overshoot. Three independent
+              runs on the reference's lockup, cut out on its own, all describe
+              the same thing and it is the ONLY element animation anywhere in
+              that film: a flip about the horizontal axis, easing in and
+              settling with no overshoot. Ours was reading — again 3 of 3 — as
+              a scale-up pop from the centre. Same moment, wrong move. The
+              start frame was already right, so only the motion changes. */}
+          {frame >= T.liveRiseStart && (() => {
+            /* A genuine 180-degree rotation about the horizontal axis, lifted
+               clear of the tile as it turns.
+               This is what the reference is DESCRIBED as doing, in its own
+               blind read: "180-degree flip around its horizontal axis" and
+               "lifts, rotates horizontally, then settles". So the geometry
+               here matches the geometry there.
+               What does NOT match is how observers describe ours. Five
+               variants were built and each was read by three independent
+               runs: a centre scale-up ("pops in"), this rotation without the
+               lift ("rises from a slot" — half the slab swung through the
+               tile), the rotation's projection as a depth squash ("expands
+               from a thin line"), that squash with a visibly different back
+               face (same reading again), and this. None was called a flip;
+               every run on the reference calls that one a flip.
+               The difference is most likely CONTEXT rather than motion. The
+               reference's pill sits in a flat composition with nothing behind
+               it, so a turn is unambiguous. Ours lies on a tile surface, and
+               any vertical squash against a surface reads as a slot opening in
+               it — the same motion, made to mean something else by what is
+               underneath. Fixing that is a compositional change (lifting the
+               pill clear of the plate for good), not a motion one, so it is
+               left for a decision rather than guessed at. */
+            const a = interpolate(frame,
+              [T.liveRiseStart, T.liveRiseStart + LIVE_FLIP_FRAMES], [Math.PI, 0],
+              { easing: Easing.out(Easing.cubic), extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+            const lift = 0.34 * Math.sin(a);
+            return (
+              <Keycap
+                position={[0, TILE_TOP + 0.12 / 2 - 0.008 + lift, 0.12]}
+                rotation={[a, 0, 0]}
+                size={[1.52, 0.12, 0.62]}
+                radius={0.29}
+                color={C.white}
+                face={a > Math.PI / 2 ? null : liveFace}
+                faceSize={F_LIVE}
+              />
+            );
+          })()}
         </>
         );
       })()}
