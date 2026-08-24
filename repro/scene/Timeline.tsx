@@ -512,21 +512,34 @@ const RADIAL = [0.15, 1.0, 0.45, 0.30, 0.30];
  * calibration, so it has no measured overshoot to reproduce.
  */
 /**
- * Amplitudes are NOT calibrated per shot, and the honest reason is that the
- * measurement they would be calibrated against is not stable enough to tune
- * on. It projects the recovered path onto the direction the shot settles in,
- * and that direction is derived from the very path being measured — so
- * changing the path rotates the axis and the reading moves for reasons that
- * have nothing to do with overshoot. Tripling shot 3's crane REDUCED its
- * measured overshoot from 31% to 12%; shot 4's doubled to 346% against a 196%
- * target. Non-monotonic in the input is disqualifying for an objective.
+ * THE CAMERA DOES NOT BOUNCE. The items do.
  *
- * These are the values that measured best overall (mean absolute error 218
- * points against the reference, versus 275 for what shipped). Getting the
- * remaining distance needs a camera-relative metric — solve the camera and
- * compare poses, rather than projecting an image path onto its own endpoint.
+ * Putting the elasticity in the camera was measuring the right property in the
+ * wrong place. Every metric used to justify it — straightness, phase
+ * correlation, path projection — reduces a frame to ONE transform, and a
+ * single transform cannot represent one card turning while the wall behind it
+ * holds still. Those metrics were structurally blind to item motion, so all of
+ * it got attributed to the only thing they could see.
+ *
+ * Measured properly (dense tracking, a HOMOGRAPHY for the camera since the set
+ * is a plane, then each unexplained group rectified into wall coordinates and
+ * given its own similarity fit), the reference separates cleanly:
+ *
+ *   shot 3   THREE independently turning items. The largest swings to +4.85
+ *            degrees and settles back to +1.86 — it crests at 2.6x its own
+ *            resting angle. Two smaller ones turn 1.4 and 2.7 degrees.
+ *   shot 4   ONE rigid group, 0.11 degrees of rotation across the whole shot.
+ *            No item motion, and a camera that does not bounce either.
+ *
+ * Ours had it exactly inverted: shot 3 resolved to a SINGLE 1003-track blob,
+ * nothing moving independently at all, and shot 4 showed 3.2 degrees of
+ * rotation that was not an item turning but the camera bounce dragging the
+ * entire frame with it.
+ *
+ * So the camera eases now and does not overshoot — an operator move, which is
+ * what it always was. The elasticity moved to ITEM_TURN, where it belongs.
  */
-const OVERSHOOT = [0.28, 0.05, 0.90, 1.10, 0.85];
+const OVERSHOOT = [0, 0, 0, 0, 0];
 /**
  * Cap on the keyframe parameter, now a guard rather than the mechanism.
  *
@@ -541,21 +554,19 @@ const OVERSHOOT_MAX = 4.0;
 const LIVE_FLIP_FRAMES = 32;
 
 /**
- * CRANE — the out-and-back that produces overshoot a compressed path cannot.
+ * CRANE — shot 2's arc only.
  *
- * Measured against the reference (absolute sub-pixel phase correlation, path
- * projected onto its settle direction), shots 3 and 4 crest 113% and 196% past
- * where they come to rest. Ours crested 0% and 72%, and raising the elastic's
- * amplitude barely moved them: those two shots carry TRAVEL 0.43 / 0.44, so
- * the keyed path is squashed to under half and there is little for the pose to
- * overshoot ALONG. Shot 2, the one shot that already cleared its target, got
- * there on its crane rather than its easing.
+ * Shots 3 and 4 were given one to manufacture camera overshoot, on the premise
+ * that the reference's shots crest past where they settle. That premise came
+ * from a whole-frame metric that cannot tell a turning card from a moving
+ * camera. Measured per item, shot 4's reference rotates 0.11 degrees across
+ * the entire shot — its camera does not crest at all, and the arcs were adding
+ * frame-wide motion the reference does not have. Removed.
  *
- * So 3 and 4 get one too. sin() is zero at both ends of the shot, so this
- * lengthens the path through the middle without moving either framing the
- * shot is calibrated on.
+ * Shot 2 keeps its crane: that one is path SHAPE rather than overshoot, and it
+ * is what took its straightness from 1.00 to 0.20 against the reference's 0.06.
  */
-const CRANE = [0, -0.40, 0.34, 0.34, 0];
+const CRANE = [0, -0.40, 0, 0, 0];
 /**
  * Roll per shot, set from a CALIBRATED measurement.
  *
@@ -736,6 +747,35 @@ export const CameraRig: React.FC = () => {
   camera.updateProjectionMatrix();
   return null;
 };
+
+/**
+ * ITEM_TURN — an item's own rotation, in degrees, about the surface normal.
+ *
+ * Read off the reference shot by shot: the resting angle it comes to, and the
+ * crest it passes through on the way. The measured largest item in shot 3
+ * rests at +1.86 and crests at +4.85, so it is asked for exactly that; the
+ * elastic amplitude needed for a given pair is (crest/rest - 1), which is why
+ * these are written as the two angles rather than as a gain.
+ *
+ * Shot 4 is deliberately absent. Its reference measures 0.11 degrees of
+ * rotation across the whole shot — that shot's items do not turn, and giving
+ * them a turn because the neighbouring shot has one would be invention.
+ */
+type Turn = { start: number; rest: number; crest: number; frames: number };
+const ITEM_TURN: Record<string, Turn> = {
+  s3hero:    { start: 149, rest: +1.86, crest: +4.85, frames: 30 },
+  s3secure:  { start: 155, rest: -0.77, crest: -1.38, frames: 26 },
+  s3success: { start: 161, rest: +0.38, crest: +2.72, frames: 26 },
+};
+
+/** The turn's angle at `frame`, in radians, for a <Keycap rotation> y-slot. */
+function itemTurn(key: string, frame: number): number {
+  const c = ITEM_TURN[key];
+  if (!c) return 0;
+  const amp = Math.abs(c.rest) < 1e-3 ? 0 : c.crest / c.rest - 1;
+  const f = elasticOut((frame - c.start) / c.frames, Math.max(0, amp));
+  return (c.rest * f * Math.PI) / 180;
+}
 
 const CAP: [number, number, number] = [1.34, 0.125, 0.88];
 const BRAND: [number, number, number] = [1.60, 0.145, 0.98];
@@ -1019,14 +1059,15 @@ export const Timeline: React.FC = () => {
                motion against the reference's 13. */
             position={[HERO[0], Math.max(HERO[1] - 0.055, HERO[1] + 0.004 + 0.045 * (1 - spring({ frame: frame - 149, fps: FPS, config: { damping: dampingFor(0.43, 160, 0.85), stiffness: 160, mass: 0.85 } }))
               - 0.14 * spring({ frame: frame - 194, fps: FPS, config: { damping: dampingFor(0.22, 200), stiffness: 200, mass: 1 }, durationInFrames: 5 })), HERO[2]]}
+            rotation={[0, itemTurn('s3hero', frame), 0]}
             size={MACRO_BRAND}
             color={C.gold}
             face={f.recurly}
             faceSize={F_RECURLY}
             domeStrength={2}
           />
-          <Keycap position={[-1.32, FLOAT_Y, -1.30]} size={[1.15, 0.115, 0.72]} color={C.card} face={f.secure} faceSize={[1.02, 1.02 / 1.65]} />
-          <Keycap position={[1.44, FLOAT_Y, -1.45]} size={CAP} color={C.card} face={f.success} faceSize={F_SUCCESS} />
+          <Keycap position={[-1.32, FLOAT_Y, -1.30]} rotation={[0, itemTurn('s3secure', frame), 0]} size={[1.15, 0.115, 0.72]} color={C.card} face={f.secure} faceSize={[1.02, 1.02 / 1.65]} />
+          <Keycap position={[1.44, FLOAT_Y, -1.45]} rotation={[0, itemTurn('s3success', frame), 0]} size={CAP} color={C.card} face={f.success} faceSize={F_SUCCESS} />
         </>
       )}
 
