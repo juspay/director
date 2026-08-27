@@ -217,7 +217,22 @@ const FOCUS: Array<[number, number, number]> = [
  * verified as the saturation the whites carry (A 0.20 vs our 0.05), the p5
  * shadow band (A ~110 vs our ~180) and the lockup corner falloff.
  */
-function dappleTexture(): THREE.Texture {
+/**
+ * `fine` builds the MACRO variant, and it exists because one texture provably
+ * cannot serve both framings.
+ *
+ * At the wide repeat of 2.4 a single pool spans the frame, so the grade is set
+ * by WHICH pool lands there — that is what every wide shot's exposure was
+ * solved against, and why the per-shot base offsets exist. At a macro repeat
+ * the frame averages dozens of pools instead and converges on the texture's
+ * MEAN, which no offset can move: sweeping shot 3's offset across the full
+ * range topped out at luma 0.732 against a 0.775 target, at every repeat
+ * tried. Those two statistics of the same image cannot be set independently,
+ * so the macro beats get their own texture with the same pool structure at a
+ * smaller scale and lighter alphas, tuned so its mean matches what the wide
+ * texture delivers by placement.
+ */
+function dappleTexture(fine = false, gain = 1): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 1024;
   const x = c.getContext('2d')!;
@@ -225,14 +240,47 @@ function dappleTexture(): THREE.Texture {
   // (-6..-22) but NEVER goes warm; a neutral base made frame tint a lottery
   // decided by whichever pool drifted over the view (measured +24 one round,
   // -55 another).
-  x.fillStyle = '#f0f3f9';
+  /**
+   * Base is WHITE, and that is forced by the blend rather than a taste call.
+   *
+   * Under MultiplyBlending white is the identity and there is no value above
+   * it: every pool drawn onto this texture can only ever DARKEN. A "balanced"
+   * layer of light and dark pools is therefore not balanced at all — the light
+   * ones do nothing whatsoever, and the mean can only fall as pattern is
+   * added. That is what happened when the macro shots were given a finer
+   * repeat: at 2.4 a single pool spans the frame and its centre sets the
+   * exposure, while at 6.2 the frame averages dozens and converges on the
+   * texture's own mean. Shot 3 fell to luma 0.692 against the reference's
+   * 0.775, and no base offset recovered it — the sweep topped out at 0.728,
+   * because at a high repeat every offset averages the same pools.
+   *
+   * Starting from white buys back the headroom the old #f0f3f9 base was
+   * spending on a flat global tint. The cool cast it was providing is not
+   * lost: it comes from the pools themselves, which is where a tint that
+   * varies across the frame has to come from anyway.
+   */
+  /*
+   * The WIDE texture keeps its original cool base. Only the fine one starts
+   * from white, and only because it needs the headroom: its exposure is its
+   * own mean, so every pool it carries has to be paid for out of the base.
+   * The wide texture's exposure comes from pool placement instead, and the
+   * three shots that use it were graded against this exact base — moving it
+   * to white took them +0.031, +0.038 and +0.013 bright in one step.
+   */
+  x.fillStyle = fine ? '#ffffff' : '#f0f3f9';
   x.fillRect(0, 0, 1024, 1024);
   const r = rng(20260802);
-  const pool = (fill: [number, number, number], count: number, alpha: number) => {
+  const pool = (
+    fill: [number, number, number],
+    count: number,
+    alpha: number,
+    rmin = 150,
+    rmax = 450,
+  ) => {
     for (let i = 0; i < count; i++) {
       const px = r() * 1024;
       const py = r() * 1024;
-      const rad = 150 + r() * 300;
+      const rad = rmin + r() * (rmax - rmin);
       const g = x.createRadialGradient(px, py, rad * 0.12, px, py, rad);
       g.addColorStop(0, `rgba(${fill[0]},${fill[1]},${fill[2]},${alpha})`);
       g.addColorStop(1, `rgba(${fill[0]},${fill[1]},${fill[2]},0)`);
@@ -245,18 +293,91 @@ function dappleTexture(): THREE.Texture {
   // amount of exposure or emissive lift changes the ratio. Measured at f300 the
   // lockup ran rb -51.6 against the reference's -13.5; that entire error lives
   // in this constant.
+  if (fine) {
+    // Same anatomy, smaller and weaker. Alphas are set by the mean rather than
+    // by eye: at a macro repeat the frame's exposure IS this texture's mean.
+    // `gain` is a per-shot depth of shade. Shots 3 and 4 average this same
+    // texture but settle at different exposures in the reference (0.775 and
+    // 0.726), and at a macro repeat the offset cannot separate them — the
+    // frame converges on the mean either way. So the mean itself is what
+    // varies per shot.
+    pool([188, 196, 222], 34, Math.min(0.95, 0.30 * gain), 55, 210); // cool shade
+    pool([242, 236, 222], 14, Math.min(0.95, 0.14 * gain), 45, 170); // warm accents
+    pool([182, 190, 216], 46, Math.min(0.95, 0.11 * gain), 18, 70); // leaf detail
+    const tf = new THREE.CanvasTexture(c);
+    tf.colorSpace = THREE.SRGBColorSpace;
+    tf.wrapS = tf.wrapT = THREE.RepeatWrapping;
+    return tf;
+  }
   pool([188, 196, 222], 18, 0.7); // cool shade
   pool([242, 236, 222], 7, 0.3); // warm accents — weak: a warm pool drifting over a macro view must never flip the frame warm
+  /**
+   * FOLIAGE — a second, much finer scale on top of the pools.
+   *
+   * Twenty-five soft blobs 150-450 px across, on a texture repeating 2.4
+   * times, is roughly one pool per screen. At that frequency there is no
+   * pattern to see: it reads as a highlight sliding across the set, which is
+   * exactly how it was described against the reference's dappled light.
+   * Foliage is not one scale — it is big branch masses carrying small leaf
+   * gaps, and it is the small gaps that make it legible as leaves.
+   *
+   * So a fine layer goes over the coarse one, in matched pairs: shade at the
+   * same cool hue as the pools, and BRIGHT gaps, which under MultiplyBlending
+   * approach white and therefore approach a no-op — light coming through the
+   * canopy. They are paired deliberately so mean luminance lands back where it
+   * was: the coarse pools carry the grade (wall hue, the p5 shadow band, the
+   * lockup falloff), and none of that may move to buy a pattern.
+   */
+  // Only the shade layer is real. The bright "gaps" that used to sit here were
+  // pure white, i.e. the multiply identity, and drew nothing — the gaps are
+  // simply where no leaf pool lands.
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
 
+/**
+ * Only shot 3 goes fine. It is the beat whose light was called out as a plain
+ * sliding highlight against the reference's dapple, and at its macro framing
+ * one wide pool spans the frame so there is no pattern to see.
+ *
+ * Shot 4 was tried on the macro texture and put back. Its reference sits at
+ * luma 0.726, well below every other beat, and the wide texture already
+ * delivered that by pool PLACEMENT — which is exactly the lever a macro repeat
+ * destroys. Driven off the fine texture's mean instead it stalled at 0.754
+ * against the alpha clamp and needed a gain near 7 to come down, i.e. pools so
+ * opaque they stop being pools. Shot 4's light was never the complaint.
+ */
+const DAPPLE_REPEAT = [2.4, 2.4, 4.4, 2.4, 2.4];
+const DAPPLE_GAIN = [1, 1, 1.43, 1, 1];
+
 export const DapplePlane: React.FC = () => {
   const frame = useCurrentFrame();
-  const map = useMemo(() => dappleTexture(), []);
-  map.repeat.set(2.4, 2.4);
+  const si = shotIndex(frame);
+  const wide = useMemo(() => dappleTexture(false), []);
+  const fine3 = useMemo(() => dappleTexture(true, DAPPLE_GAIN[2]), []);
+  const map = si === 2 ? fine3 : wide;
+  /**
+   * PATTERN SCALE IS PER SHOT, because the framing is.
+   *
+   * repeat sat at 2.4 for all five shots while the framing ranges from a wide
+   * lockup to a macro hero. The plane is a fixed 44 units hanging between
+   * camera and set, so a macro beat magnifies the same pools until roughly one
+   * of them covers the frame — at which point there is no pattern left to
+   * read, only a bright side and a dark side sliding across. That is exactly
+   * how shot 3's light was described against the reference's: a plain sliding
+   * highlight rather than dapple. The reference carries visible light and
+   * shade ACROSS THE GOLD PLATE ITSELF at that framing; ours lit it flat.
+   *
+   * So the macro beats repeat far more often, which holds the pattern at
+   * roughly a constant angular size across the film. The drift is scaled by
+   * the same ratio: offset is in UV, so at a higher repeat a given offset rate
+   * moves the pattern proportionally less across the screen, and without this
+   * the macro shots would slow to a crawl relative to the wides.
+   */
+  const rep = DAPPLE_REPEAT[si];
+  map.repeat.set(rep, rep);
   // Drift is a per-beat quantity: the macro seconds and the lockup's arrival
   // sweep visibly (the 0.00042 constant measured 6x under the reference at
   // t=8.5), but the reference's HOLD is nearly still (0.23 mean delta vs our
@@ -290,8 +411,9 @@ export const DapplePlane: React.FC = () => {
    * where nothing can see it.
    */
   const DAPPLE_BASE = [0.0435, 0.1442, 0.2353, 0.3006, 0.4024];
-  const base = DAPPLE_BASE[shotIndex(frame)];
-  map.offset.set(0.05 + base + drift, 0.08 + (base + drift) * 0.65);
+  const base = DAPPLE_BASE[si];
+  const k = rep / 2.4;                       // hold apparent drift speed constant
+  map.offset.set((0.05 + base + drift) * k, (0.08 + (base + drift) * 0.65) * k);
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 1.6, 0]} renderOrder={5}>
       <planeGeometry args={[44, 44]} />

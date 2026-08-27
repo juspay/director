@@ -782,7 +782,7 @@ export const CameraRig: React.FC = () => {
  * plate still comes to rest exactly where its table entry says, so turning
  * this up makes the film bouncier without leaving anything sitting askew.
  */
-const BOUNCE = 1.35;
+const BOUNCE = 2.0;
 
 type Turn = { start: number; rest: number; crest: number; frames: number };
 const ITEM_TURN: Record<string, Turn> = {
@@ -889,7 +889,23 @@ const CAP_Y = TILE_TOP + 0.125 / 2 - 0.008;
  * wells; everything else lifts onto its shadow, which the directional light
  * (the working shadow-caster) draws onto the wall below.
  */
-const FLOAT_Y = TILE_TOP + 0.125 / 2 + 0.085;
+const FLOAT_Y = TILE_TOP + 0.125 / 2 + 0.032;
+/*
+ * Float cut from 0.085 to 0.032.
+ *
+ * The float itself is frame-confirmed — the reference's cards do hover and do
+ * carry soft drop shadows, and seating them flat removed those. But 0.085 was
+ * set by eye against the shadows alone, and measured against the wall it was
+ * far too much: fit a HOMOGRAPHY as the camera (the exact model for a plane)
+ * and the reference leaves 6.8 px of median residual where ours left 24.6 —
+ * 3.6x — with 88% of tracks off-plane against the reference's 40%. That gap is
+ * the cards standing proud, and it is why per-item motion can be resolved in
+ * the reference and collapses to a single blob in ours: everything is off the
+ * plane, so nothing separates from it.
+ *
+ * 0.032 still clears the wall by more than a plate's own sink depth, so the
+ * drop shadows the float was chosen for survive.
+ */
 const BRAND_Y = WELL_FLOOR + 0.145 / 2;
 /**
  * MACRO heroes stand PROUD of their socket; lockup plates sit flush in theirs.

@@ -141,7 +141,10 @@ function buildTiles(): Tile[] {
       l,
       // Steps are small and quantised. The reference's tiles sit within a few
       // millimetres of each other; continuous random heights read as rubble.
-      step: [0, 0.018, 0.036, 0.054][Math.floor(r() * 4)],
+      // Flattened with the card float, for the same measured reason: the
+      // reference's wall reads as a plane and ours did not. The lattice keeps
+      // its four quantised levels so the tiling still reads as tiling.
+      step: [0, 0.010, 0.020, 0.030][Math.floor(r() * 4)],
       kind,
     };
   });
