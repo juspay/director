@@ -470,7 +470,11 @@ export function liveNowFace(shimmer = -1): THREE.CanvasTexture {
       ctx.restore();
     }
     ctx.fillStyle = '#2f56dd';
-    ctx.font = `700 142px ${FONT}`;
+    // Cap height matched to the reference rather than chosen. Its glyphs
+    // measure ~22 px tall on a 75 px pill (0.29); ours ran 142 px bold on a
+    // 236 px face, a cap ratio of 0.42 and ~3.8x the reference's total blue
+    // ink. Dropping to 600/96 puts the cap ratio at 0.29.
+    ctx.font = `600 96px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Live Now', 512, 196);
