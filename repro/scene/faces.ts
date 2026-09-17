@@ -437,7 +437,19 @@ export function liveNowFace(shimmer = -1): THREE.CanvasTexture {
     g.addColorStop(0, '#4a6ee6');
     g.addColorStop(1, C.blue);
     ctx.strokeStyle = g;
-    ctx.lineWidth = 19;
+    // 19 -> 6. Measured, not judged. At rest the reference's outline is 2,044
+    // blue pixels over a 269x75 box -- 2.97 px per px of perimeter. Ours at 19
+    // measured 12.4, but that number was inflated: the stroke was thick enough
+    // to FUSE with the type, so the component being measured was border plus
+    // text. Separated, 6 gives a clean ring at 2.08, i.e. 0.70x the reference.
+    //
+    // It cannot be tuned closer from here. At 9 the ring re-merges with the
+    // glyphs and jumps to 7.48, so the response is bimodal and 2.97 is
+    // unreachable by stroke width alone. The reference hits 2.97 with a ring
+    // that stays SEPARATE, which it can do because its type is far lighter:
+    // measured near the pill, its glyphs total ~1,321 px against our ~4,991.
+    // The remaining gap is the type weight, not the border.
+    ctx.lineWidth = 6;
     roundRect(ctx, 60, 74, 904, 236, 118);
     ctx.stroke();
     if (shimmer >= 0) {
@@ -448,7 +460,9 @@ export function liveNowFace(shimmer = -1): THREE.CanvasTexture {
       // around the pill rather than a shine moving along it.
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = 'rgba(96,124,220,0.5)';
-      ctx.lineWidth = 19;
+      // Tracks the border width above; a shimmer wider than the line it travels
+      // along reads as a glow detaching from the pill.
+      ctx.lineWidth = 6;
       ctx.setLineDash([perim * 0.16, perim]);
       ctx.lineDashOffset = -shimmer * perim;
       roundRect(ctx, 60, 74, 904, 236, 118);
