@@ -1266,16 +1266,20 @@ export const Timeline: React.FC = () => {
                 rotation={[a, itemTurn('s5live', frame), 0]}
                 size={[1.52, 0.12, 0.62]}
                 radius={0.29}
-                /* Blue BODY, white top — the construction the reference uses
-                   ("the physical base of this tile is blue, but the top surface
-                   is white"). It was white throughout, so the turn swept a white
-                   edge across a wall the whiten fade lifts to ~235 and the
-                   rotation had nothing to show: six analysis runs across two
-                   independent passes all reported no visible edge or back face.
-                   The geometry was never wrong — this is the contrast. */
-                color={C.blue}
-                topColor={C.white}
-                face={a > Math.PI / 2 ? null : liveFace}
+                color={C.white}
+                /* The face stays attached through the WHOLE turn.
+                   It used to be dropped for a > 90deg, which removed the one
+                   cue the reference's turn actually runs on. Frame-stepping the
+                   reference at 8.55/8.65/8.75s: its pill shows a pale grey side
+                   face and a blue outline that COMPRESSES to a single bright
+                   line as it passes edge-on, then opens up with the type
+                   foreshortened inside it. Nulling the face means our outline
+                   never compresses — the pill just appears at half-turn, which
+                   is why six runs called it a scale pop with "the text simply
+                   fades in after the shape has finished scaling".
+                   The plane sits above the slab top, so past 90deg the slab
+                   occludes it and no back-face bleed-through occurs. */
+                face={liveFace}
                 faceSize={F_LIVE}
               />
             );
