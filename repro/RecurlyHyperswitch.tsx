@@ -150,7 +150,7 @@ const CONTRAST_MACRO = 0.24;
 // offset that closes +14.3 is 0.0285, not the 0.05 a naive 1/255 would give.
 // The shadow delta over the same set is noise (-61 to +44, mean -4.5), so this
 // is exposure and not contrast.
-const BRIGHT_MACRO = -0.1205;
+const BRIGHT_MACRO = -0.1368;
 // The lockup grade was tuned when this shot was blowing out, and it has been
 // suppressing colour ever since: at saturation 0.16 the rendered gold came back
 // (207,194,117) against the target's (217,195,72) and the blue (96,112,197)
@@ -167,7 +167,7 @@ const BRIGHT_MACRO = -0.1205;
 // washed toward grey, exactly what this constant controls.
 const SAT_LOCKUP = 0.30;
 const CONTRAST_LOCKUP = 0.0;
-const BRIGHT_LOCKUP = 0.0695;
+const BRIGHT_LOCKUP = 0.0463;
 
 /**
  * Per-shot focus target. Locking focus to a fixed world point meant the plane
