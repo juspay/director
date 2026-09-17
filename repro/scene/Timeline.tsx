@@ -1266,7 +1266,15 @@ export const Timeline: React.FC = () => {
                 rotation={[a, itemTurn('s5live', frame), 0]}
                 size={[1.52, 0.12, 0.62]}
                 radius={0.29}
-                color={C.white}
+                /* Blue BODY, white top — the construction the reference uses
+                   ("the physical base of this tile is blue, but the top surface
+                   is white"). It was white throughout, so the turn swept a white
+                   edge across a wall the whiten fade lifts to ~235 and the
+                   rotation had nothing to show: six analysis runs across two
+                   independent passes all reported no visible edge or back face.
+                   The geometry was never wrong — this is the contrast. */
+                color={C.blue}
+                topColor={C.white}
                 face={a > Math.PI / 2 ? null : liveFace}
                 faceSize={F_LIVE}
               />

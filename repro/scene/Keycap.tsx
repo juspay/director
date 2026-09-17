@@ -34,6 +34,17 @@ type Props = {
   position: [number, number, number];
   size: [number, number, number]; // [width x, thickness y, length z]
   color: string;
+  /**
+   * Colour of the visible TOP surface, when it differs from the body.
+   *
+   * The reference builds its pills and cards as a coloured slab with a white
+   * top — "the physical base of this tile is blue, but the top surface is
+   * white". Ours drove body and top from one `color`, so the Live Now pill
+   * turned a WHITE edge across a wall whitened to ~235 and six analysis runs
+   * reported no visible edge or back face at the turn. Defaults to `color`, so
+   * every existing call is unchanged.
+   */
+  topColor?: string;
   face?: THREE.Texture | null;
   /** Explicit face-plane size in world units, matched to the texture's aspect. */
   faceSize?: [number, number];
@@ -52,6 +63,7 @@ export const Keycap: React.FC<Props> = ({
   position,
   size,
   color,
+  topColor,
   face = null,
   faceSize,
   faceScale = 0.88,
@@ -71,6 +83,7 @@ export const Keycap: React.FC<Props> = ({
   domeStrength = 0.4,
 }) => {
   const [w, t, l] = size;
+  const top = topColor ?? color;
   const r = radius ?? Math.min(w, l) * 0.22;
   const transparent = opacity < 1;
   const [fw, fl] = faceSize ?? [w * faceScale, l * faceScale];
@@ -133,7 +146,7 @@ export const Keycap: React.FC<Props> = ({
         receiveShadow
       >
         <meshPhysicalMaterial
-          color={color}
+          color={top}
           alphaMap={plateMask}
           alphaTest={0.5}
           roughness={roughness}

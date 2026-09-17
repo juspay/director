@@ -86,6 +86,14 @@ const Lights: React.FC = () => (
       <Lightformer intensity={0.22} position={[-9, 5, 6]} scale={[22, 22, 1]} color="#f9f3ea" />
       <Lightformer intensity={0.20} position={[9, 4, -4]} scale={[22, 22, 1]} color="#e7effc" />
       <Lightformer intensity={0.55} position={[0, 1.1, 5.5]} scale={[24, 9, 1]} color="#ffffff" />
+      {/* Below the horizon, which nothing in this rig was. Read off the metal
+          frame at high resolution, twice independently: both passes put a
+          rectangular source at elevation -45 and bearing 0 throwing a reflection
+          along the frame's BOTTOM edge, and agreed on the frame at roughness
+          0.40. The existing overhead key measures elev 77 / az 0 against their
+          70-75 / 0, so the top of the rig was already right and only the bounce
+          from underneath was missing. */}
+      <Lightformer intensity={0.18} position={[0, -4, 4]} scale={[20, 10, 1]} color="#eef2fb" />
     </Environment>
     {/* Fill pulled DOWN and the shadow-casting key pushed UP. Measured at f30:
         the reference's 5th-percentile luma is 96.5 against our 164.8 — it has
