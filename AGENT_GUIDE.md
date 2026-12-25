@@ -41,7 +41,8 @@ npm start -- --script s.txt --budget 10                           # hard spend c
 
 Spend controls an agent should always consider:
 - `--budget USD` / `BUDGET_USD` — whole-run cap; the pre-flight projection
-  aborts b-roll *before* the first paid call if it wouldn't fit. The projection
+  aborts b-roll *before* the first paid call if it wouldn't fit. `0` means no
+  cap; anything but a plain amount such as `5` or `5.50` stops the run. The projection
   line (`[Pre-flight] projected spend: …`) prints either way — read it.
 - `--broll-mode cards` — the $0 tier (no video-gen keys needed at all).
 - `--resolution 720p --broll-mode concept` — the cheap-iteration tier.

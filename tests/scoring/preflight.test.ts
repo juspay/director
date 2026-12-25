@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { estimatePreflight, formatPreflight, assertWithinBudget, pendingShotCounts, BudgetExceededError } from '../../src/scoring/preflight.ts';
+import { estimatePreflight, formatPreflight, assertWithinBudget, pendingShotCounts, resolveBudgetUsd, BudgetExceededError } from '../../src/scoring/preflight.ts';
 import type { PreflightInputs } from '../../src/scoring/preflight.ts';
 
 // A representative director-mode run: 8 shots × 4s vertex video, hero + one
@@ -165,5 +165,57 @@ test('pendingShotCounts prices only shots whose segments are not cached', async 
     });
     assert.equal(est.worstUsd, 0);
     assert.doesNotThrow(() => assertWithinBudget(10.30, est, 10.31));
+  });
+});
+
+test('resolveBudgetUsd', async (t) => {
+  await t.test('reads plain dollar amounts from either setting', () => {
+    for (const [raw, usd] of [['5', 5], ['5.5', 5.5], ['.5', 0.5], [' 5 ', 5]] as const) {
+      assert.equal(resolveBudgetUsd(raw, undefined), usd, raw);
+      assert.equal(resolveBudgetUsd(undefined, raw), usd, raw);
+    }
+  });
+
+  await t.test('0 stays 0 (no cap), and an unset or empty BUDGET_USD means unset', () => {
+    assert.equal(resolveBudgetUsd('0', undefined), 0);
+    assert.equal(resolveBudgetUsd(undefined, '0'), 0);
+    assert.equal(resolveBudgetUsd(undefined, undefined), undefined);
+    assert.equal(resolveBudgetUsd(undefined, ''), undefined);
+    assert.equal(resolveBudgetUsd('5', ''), 5);
+  });
+
+  await t.test('the flag wins over the environment', () => {
+    assert.equal(resolveBudgetUsd('5', '10'), 5);
+    assert.equal(resolveBudgetUsd('0', '10'), 0);
+  });
+
+  await t.test('a cap resolved once resolves to the same cap again', () => {
+    for (const [flag, env] of [['0', '10'], ['5', '10'], [undefined, '10'], ['0.0000001', undefined]] as const) {
+      const once = resolveBudgetUsd(flag, env);
+      assert.equal(resolveBudgetUsd(once, env), once, `${flag} / ${env}`);
+    }
+    assert.doesNotThrow(() => assertWithinBudget(1000, estimatePreflight(DIRECTOR), resolveBudgetUsd(resolveBudgetUsd('0', '10'), '10')));
+  });
+
+  await t.test('a number from code must be 0 or more', () => {
+    for (const usd of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => resolveBudgetUsd(usd, undefined), /invalid budgetUsd/, String(usd));
+    }
+  });
+
+  // '' is what the CLI passes for a trailing --budget. 1e2 is rejected: only plain decimals.
+  const BAD = ['$5', '5,00', '', ' ', '-1', '-0', '+5', '5.', '1e2', '0x10', 'NaN', 'Infinity', '9'.repeat(400), '--dry-run', '--budget=5'];
+  const names = (setting: string, raw: string) => (err: unknown) =>
+    err instanceof Error && err.message.includes(`invalid ${setting} value ${JSON.stringify(raw)}`);
+
+  await t.test('a bad --budget throws, even with a valid BUDGET_USD to fall back on', () => {
+    for (const raw of BAD) assert.throws(() => resolveBudgetUsd(raw, '10'), names('--budget', raw), raw);
+  });
+
+  await t.test('a bad BUDGET_USD throws, even when the flag would override it', () => {
+    for (const raw of BAD.filter((v) => v !== '')) {
+      assert.throws(() => resolveBudgetUsd(undefined, raw), names('BUDGET_USD', raw), raw);
+      assert.throws(() => resolveBudgetUsd('5', raw), names('BUDGET_USD', raw), raw);
+    }
   });
 });
