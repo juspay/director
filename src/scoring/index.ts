@@ -12,5 +12,5 @@ export { runRegressionGate, aggregateRegressionGate } from './regression-gate.ts
 export { CostTracker } from './cost-tracker.ts';
 export { composeProductionVerdict } from './production-verdict.ts';
 export type { VerdictInputs, ProductionVerdict } from './production-verdict.ts';
-export { estimatePreflight, formatPreflight, assertWithinBudget, pendingShotCounts, BudgetExceededError } from './preflight.ts';
+export { estimatePreflight, formatPreflight, assertWithinBudget, pendingShotCounts, resolveBudgetUsd, BudgetExceededError } from './preflight.ts';
 export type { PreflightInputs, PreflightEstimate } from './preflight.ts';

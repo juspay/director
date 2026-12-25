@@ -57,6 +57,35 @@ export class BudgetExceededError extends Error {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+function parseBudget(setting: '--budget' | 'BUDGET_USD', raw: string): number {
+  const text = raw.trim();
+  const usd = Number(text);
+  // A long enough digit string parses to Infinity, which assertWithinBudget reads as "no cap".
+  if (!/^(\d+(\.\d+)?|\.\d+)$/.test(text) || !Number.isFinite(usd)) {
+    throw new Error(`[Budget] invalid ${setting} value ${JSON.stringify(raw)} — use a plain dollar amount such as 5 or 5.50 (0 = no cap)`);
+  }
+  return usd;
+}
+
+/**
+ * Whole-run spend cap from the --budget flag and BUDGET_USD env; the flag wins.
+ * `flag` is the raw CLI text, or a number already resolved by a caller. 0 is
+ * returned as 0 (assertWithinBudget reads it as no cap) so that an explicit 0
+ * still overrides BUDGET_USD when the result is resolved a second time. Every
+ * supplied value is validated, because a typo read as "no cap" would let a run
+ * spend without limit.
+ */
+export function resolveBudgetUsd(flag: string | number | undefined, envRaw: string | undefined): number | undefined {
+  const env = envRaw ? parseBudget('BUDGET_USD', envRaw) : undefined;
+  if (typeof flag === 'number') {
+    if (!Number.isFinite(flag) || flag < 0) {
+      throw new Error(`[Budget] invalid budgetUsd ${flag} — use a dollar amount of 0 or more (0 = no cap)`);
+    }
+    return flag;
+  }
+  return (flag === undefined ? undefined : parseBudget('--budget', flag)) ?? env;
+}
+
 /**
  * Project the spend the coming generation will commit. Uses estimateOnly so the
  * per-provider and per-model env overrides (VERTEX_VIDEO_PER_SEC,

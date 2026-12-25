@@ -68,7 +68,7 @@ import { startReporter, stopReporter } from '../observability/reporter.ts';
 import { runSuperObserver } from '../observability/super-observer.ts';
 
 // Scoring
-import { CostTracker, runRegressionGate, estimatePreflight, formatPreflight, assertWithinBudget, pendingShotCounts, BudgetExceededError, composeProductionVerdict } from '../scoring/index.ts';
+import { CostTracker, runRegressionGate, estimatePreflight, formatPreflight, assertWithinBudget, pendingShotCounts, resolveBudgetUsd, BudgetExceededError, composeProductionVerdict } from '../scoring/index.ts';
 import type { PreflightInputs } from '../scoring/index.ts';
 
 const PHASES = [
@@ -94,6 +94,8 @@ import type { PipelineOptions } from '../types/index.ts';
 export type { PipelineOptions } from '../types/index.ts';
 
 export async function runPipeline(opts: PipelineOptions = {}): Promise<PipelineState> {
+  // Resolved before anything runs: a bad cap must stop the run, not fail one phase into a fallback.
+  opts = { ...opts, budgetUsd: resolveBudgetUsd(opts.budgetUsd, process.env.BUDGET_USD) };
   const neurolink = new NeuroLink();
 
   // Observability: NeuroLink OTel + Langfuse if env keys present.
@@ -672,11 +674,6 @@ function intEnv(name: string, fallback: number, min = 0): number {
   return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
 }
 
-/** Whole-run spend cap: --budget flag wins, else BUDGET_USD env, else no cap. */
-function resolveBudgetUsd(opts: PipelineOptions): number | undefined {
-  return opts.budgetUsd ?? (process.env.BUDGET_USD ? Number(process.env.BUDGET_USD) : undefined);
-}
-
 /**
  * Indices whose segment file is already on disk. Mirrors the per-shot cache
  * skip in each generation loop so the pre-flight prices only pending shots —
@@ -747,7 +744,7 @@ async function directorScenes(nl: NeuroLink, opts: PipelineOptions, ctx: BrollCt
   const est = estimatePreflight(preflightInputs);
   const spent = (await costTracker.getSummary()).total;
   console.log(formatPreflight(est, preflightInputs, spent));
-  assertWithinBudget(spent, est, resolveBudgetUsd(opts));
+  assertWithinBudget(spent, est, opts.budgetUsd);
 
   if (!heroBuf) {
     try { await generateImage(plan.hero_prompt, heroPath, { aspectRatio: '16:9' }); heroBuf = await fs.readFile(heroPath); }
@@ -1060,7 +1057,7 @@ async function phaseBroll(nl: NeuroLink, opts: PipelineOptions): Promise<unknown
       const conceptEst = estimatePreflight(conceptInputs);
       const conceptSpent = (await costTracker.getSummary()).total;
       console.log(formatPreflight(conceptEst, conceptInputs, conceptSpent));
-      assertWithinBudget(conceptSpent, conceptEst, resolveBudgetUsd(opts));
+      assertWithinBudget(conceptSpent, conceptEst, opts.budgetUsd);
 
       if (heroPrompt && wantHero && !heroBuf) {
         try { await generateImage(heroPrompt, conceptHeroPath, { aspectRatio: '16:9' }); heroBuf = await fs.readFile(conceptHeroPath); }
@@ -1123,7 +1120,7 @@ async function phaseBroll(nl: NeuroLink, opts: PipelineOptions): Promise<unknown
       const genericEst = estimatePreflight(genericInputs);
       const genericSpent = (await costTracker.getSummary()).total;
       console.log(formatPreflight(genericEst, genericInputs, genericSpent));
-      assertWithinBudget(genericSpent, genericEst, resolveBudgetUsd(opts));
+      assertWithinBudget(genericSpent, genericEst, opts.budgetUsd);
       for (let i = 0; i < segCount; i++) {
         const segOut = path.join(outDir, `.broll-seg-${i}.mp4`);
         try { await fs.access(segOut); segPaths.push(segOut); continue; } catch { /* generate */ }
@@ -1289,7 +1286,7 @@ Options:
   --avatar-id ID       Provider avatar id (required by HeyGen; or HEYGEN_AVATAR_ID)
   --scoring MODE       Scoring: single (default) | multi-judge (consensus panel)
   --reference PATH     Baseline video for the VMAF regression gate (or REGRESSION_REFERENCE env)
-  --budget USD         Whole-run spend cap — abort before b-roll generation if the pre-flight projection would exceed it (or BUDGET_USD env)
+  --budget USD         Whole-run spend cap — abort before b-roll generation if the pre-flight projection would exceed it (or BUDGET_USD env); 0 = no cap; anything but a plain amount such as 5 or 5.50 is an error
   --narration MODE     Voiceover: script (default — file + TTS) | narrator (model writes narration + TTS)
   --regen-shot N[,M]   Re-roll specific b-roll shots: clears their cached keyframe+segment, re-runs b-roll/assembly/captions; upstream phases stay cached (pair with --phases 3,6,7 for the fastest loop)
   --variants T1,T2     One pipeline run per b-roll tier into <output>-<tier>; exactly two variants auto-compare through the product-aware judge into <output>-variants-compare.json
@@ -1306,6 +1303,7 @@ Options:
   }
 
   const opts: PipelineOptions = {};
+  let budgetRaw: string | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--phases') opts.phases = args[++i].split(',').map(Number);
     if (args[i] === '--script') opts.scriptPath = args[++i];
@@ -1324,7 +1322,9 @@ Options:
     if (args[i] === '--avatar-id') opts.avatarId = args[++i];
     if (args[i] === '--scoring') opts.scoringMode = args[++i];
     if (args[i] === '--reference') opts.regressionReference = args[++i];
-    if (args[i] === '--budget') opts.budgetUsd = Number(args[++i]);
+    if (args[i] === '--budget') budgetRaw = args[++i] ?? '';
+    // Unsupported spelling: kept so that it errors instead of running uncapped.
+    if (args[i]?.startsWith('--budget=')) budgetRaw = args[i];
     if (args[i] === '--narration') opts.narrationMode = args[++i];
     if (args[i] === '--regen-shot') opts.regenShots = parseShotList(args[++i]);
     if (args[i] === '--variants') opts.variants = parseVariants(args[++i]);
@@ -1332,6 +1332,8 @@ Options:
     if (args[i] === '--skip-scoring') opts.skipScoring = true;
     if (args[i] === '--dry-run') opts.dryRun = true;
   }
+
+  opts.budgetUsd = resolveBudgetUsd(budgetRaw, process.env.BUDGET_USD);
 
   if (opts.variants) {
     const { variants, ...base } = opts;
