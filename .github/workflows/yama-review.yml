@@ -97,7 +97,7 @@ jobs:
         # commit as this bump; keep the two in sync when bumping across a major.
         #
         # When bumping, keep the trailing tag comment in sync with the SHA.
-        uses: juspay/yama@d03720e7d5479cf23a441b360c8d2e662f3b9ca6 # v3.0.4
+        uses: juspay/yama@2e42d8b42237bcd21ddedac0268aa6a39370a8fb # v6.1.4
         with:
           github-token: ${{ secrets.YAMA_GITHUB_TOKEN }}
           ai-provider: litellm
