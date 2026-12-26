@@ -114,24 +114,82 @@ async function uploadReference(filePath: string): Promise<string> {
 
 type Prediction = { status: string; output?: unknown; error?: unknown; urls?: { get?: string } };
 
+// The prediction is paid for once it is created, so one bad response must not abandon it.
+const MAX_TRANSIENT_POLL_FAILURES = 8;
+const DOWNLOAD_ATTEMPTS = 3;
+
+/**
+ * One GET. A thrown request, a cut-off body, 429 and 5xx come back as
+ * `transient`; any other refusal throws.
+ */
+async function tryGet<T>(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  label: string,
+  read: (res: Response) => Promise<T>,
+): Promise<{ value: T } | { transient: string }> {
+  let res: Response;
+  try {
+    res = await fetchFn(url, init);
+    if (res.ok) return { value: await read(res) };
+  } catch (e) {
+    return { transient: e instanceof Error ? e.message : String(e) };
+  }
+  if (res.status === 429 || res.status >= 500) return { transient: String(res.status) };
+  throw new Error(`[ref-video] ${label} failed: ${res.status}`);
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
 /** Poll a created prediction to a terminal state. fetchFn injectable for tests. */
 export async function pollPrediction(
   getUrl: string,
   fetchFn: typeof fetch = fetch,
   intervalMs = 5000,
   timeoutMs = 15 * 60_000,
+  requestTimeoutMs = 30_000,
 ): Promise<Prediction> {
   const deadline = Date.now() + timeoutMs;
+  const headers = authHeaders();
+  let failures = 0;
   for (;;) {
-    const res = await fetchFn(getUrl, { headers: authHeaders() });
-    if (!res.ok) throw new Error(`[ref-video] poll failed: ${res.status}`);
-    const p = await res.json() as Prediction;
-    if (p.status === 'succeeded') return p;
-    if (p.status === 'failed' || p.status === 'canceled') {
-      throw new Error(`[ref-video] prediction ${p.status}: ${String(p.error ?? 'no error detail').slice(0, 200)}`);
+    const got = await tryGet(
+      fetchFn, getUrl, { headers, signal: AbortSignal.timeout(requestTimeoutMs) }, 'poll',
+      (res) => res.json() as Promise<Prediction>,
+    );
+    if ('value' in got) {
+      failures = 0;
+      const p = got.value;
+      if (p.status === 'succeeded') return p;
+      if (p.status === 'failed' || p.status === 'canceled') {
+        throw new Error(`[ref-video] prediction ${p.status}: ${String(p.error ?? 'no error detail').slice(0, 200)}`);
+      }
+    } else if (++failures >= MAX_TRANSIENT_POLL_FAILURES) {
+      throw new Error(`[ref-video] poll gave up after ${failures} transient failures (last: ${got.transient})`);
     }
     if (Date.now() > deadline) throw new Error('[ref-video] prediction timed out');
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await sleep(intervalMs);
+  }
+}
+
+/** Fetch a finished prediction's video, retrying transient failures. fetchFn injectable for tests. */
+export async function downloadOutput(
+  url: string,
+  fetchFn: typeof fetch = fetch,
+  retryDelayMs = 2000,
+  requestTimeoutMs = 2 * 60_000,
+): Promise<Buffer> {
+  for (let attempt = 1; ; attempt++) {
+    const got = await tryGet(
+      fetchFn, url, { signal: AbortSignal.timeout(requestTimeoutMs) }, 'output download',
+      async (res) => Buffer.from(await res.arrayBuffer()),
+    );
+    if ('value' in got) return got.value;
+    if (attempt >= DOWNLOAD_ATTEMPTS) {
+      throw new Error(`[ref-video] output download gave up after ${attempt} transient failures (last: ${got.transient})`);
+    }
+    await sleep(retryDelayMs);
   }
 }
 
@@ -174,10 +232,9 @@ export async function generateWithReferences(
 
   if (!created.urls?.get) throw new Error('[ref-video] created prediction has no poll URL');
   const done = await pollPrediction(created.urls.get);
-  const videoRes = await fetch(outputVideoUrl(done.output));
-  if (!videoRes.ok) throw new Error(`[ref-video] output download failed: ${videoRes.status}`);
+  const video = await downloadOutput(outputVideoUrl(done.output));
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  await fs.writeFile(outputPath, Buffer.from(await videoRes.arrayBuffer()));
+  await fs.writeFile(outputPath, video);
   console.log(`[ref-video] ${route.model} → ${outputPath}`);
   return outputPath;
 }

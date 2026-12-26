@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   REFERENCE_ROUTES, resolveReferenceMode, composeReferencePrompt,
-  buildPredictionInput, pollPrediction, outputVideoUrl,
+  buildPredictionInput, pollPrediction, downloadOutput, outputVideoUrl,
 } from '../../src/generators/replicate-reference.ts';
 
 test('resolveReferenceMode', async (t) => {
@@ -75,6 +75,88 @@ test('pollPrediction with injected fetch', async (t) => {
       pollPrediction('https://x/pred', responses([{ status: 'failed', error: 'NSFW rejected' }]), 1),
       /failed: NSFW rejected/,
     );
+  });
+});
+
+/** Plays the script in order, then repeats its last step. A number is a status, an Error a rejected fetch. */
+function scripted(...steps: (number | Error | object)[]) {
+  const calls = { count: 0 };
+  const fetchFn = (async () => {
+    const step = steps[Math.min(calls.count++, steps.length - 1)];
+    if (step instanceof Error) throw step;
+    if (typeof step === 'number') return new Response(null, { status: step });
+    return new Response(JSON.stringify(step));
+  }) as typeof fetch;
+  return { fetchFn, calls };
+}
+
+test('pollPrediction survives transient failures', async (t) => {
+  process.env.REPLICATE_API_TOKEN ??= 'test-token';
+  const done = { status: 'succeeded' };
+  const busy = { status: 'processing' };
+  const poll = (fetchFn: typeof fetch) => pollPrediction('https://x/pred', fetchFn, 1);
+  const transient: [string, number | Error][] = [
+    ['502', 502], ['429', 429], ['a rejected fetch', new TypeError('fetch failed')],
+  ];
+  for (const [name, failure] of transient) {
+    await t.test(`${name} then succeeded resolves`, async () => {
+      const { fetchFn, calls } = scripted(failure, done);
+      assert.equal((await poll(fetchFn)).status, 'succeeded');
+      assert.equal(calls.count, 2);
+    });
+  }
+  await t.test('gives up after a run of failures', async () => {
+    const { fetchFn, calls } = scripted(502);
+    await assert.rejects(poll(fetchFn), /gave up after 8 transient failures \(last: 502\)/);
+    assert.equal(calls.count, 8);
+  });
+  await t.test('a success resets the count', async () => {
+    const seven = Array<number>(7).fill(502);
+    const { fetchFn, calls } = scripted(...seven, busy, ...seven, done);
+    assert.equal((await poll(fetchFn)).status, 'succeeded');
+    assert.equal(calls.count, 16);
+  });
+  await t.test('401 rejects at once', async () => {
+    const { fetchFn, calls } = scripted(401, done);
+    await assert.rejects(poll(fetchFn), /poll failed: 401/);
+    assert.equal(calls.count, 1);
+  });
+  await t.test('the overall deadline ends the retries', async () => {
+    const { fetchFn, calls } = scripted(502);
+    await assert.rejects(pollPrediction('https://x/pred', fetchFn, 1, -1), /timed out/);
+    assert.equal(calls.count, 1);
+  });
+  await t.test('a hung request is aborted and polled again', async () => {
+    let count = 0;
+    const fetchFn = ((_url: string, init: RequestInit) => {
+      if (count++ > 0) return Promise.resolve(new Response(JSON.stringify(done)));
+      return new Promise<Response>((_resolve, reject) => {
+        // AbortSignal.timeout does not keep the process alive by itself.
+        const alive = setInterval(() => {}, 1000);
+        init.signal?.addEventListener('abort', () => { clearInterval(alive); reject(init.signal?.reason); });
+      });
+    }) as typeof fetch;
+    assert.equal((await pollPrediction('https://x/pred', fetchFn, 1, 60_000, 5)).status, 'succeeded');
+    assert.equal(count, 2);
+  });
+});
+
+test('downloadOutput', async (t) => {
+  const download = (fetchFn: typeof fetch) => downloadOutput('https://x/v.mp4', fetchFn, 1);
+  await t.test('one failure then success resolves with the bytes', async () => {
+    const { fetchFn, calls } = scripted(503, { clip: true });
+    assert.equal((await download(fetchFn)).toString(), '{"clip":true}');
+    assert.equal(calls.count, 2);
+  });
+  await t.test('failing every time rejects', async () => {
+    const { fetchFn, calls } = scripted(new TypeError('fetch failed'));
+    await assert.rejects(download(fetchFn), /gave up after 3 transient failures \(last: fetch failed\)/);
+    assert.equal(calls.count, 3);
+  });
+  await t.test('404 rejects at once', async () => {
+    const { fetchFn, calls } = scripted(404);
+    await assert.rejects(download(fetchFn), /output download failed: 404/);
+    assert.equal(calls.count, 1);
   });
 });
 
