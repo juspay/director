@@ -49,9 +49,9 @@
     "find-my-way": "^9.8.0"
   },
   "devDependencies": {
-    "@google/genai": "2.17.1",
-    "@types/node": "^26.2.0",
-    "tsx": "^4.23.12",
-    "typescript": "^7.0.2"
+    "@google/genai": "3.12.0",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   }
 }
