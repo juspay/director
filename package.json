@@ -29,11 +29,11 @@
     "backlot": "node --import tsx src/backlot/server.ts"
   },
   "dependencies": {
-    "@juspay/neurolink": "^10.12.9",
-    "dotenv": "^17.4.2",
-    "execa": "^10.0.1",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "@juspay/neurolink": "^13.30.1",
+    "dotenv": "^18.0.10",
+    "execa": "^10.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.3.6"
   },
   "overrides": {
